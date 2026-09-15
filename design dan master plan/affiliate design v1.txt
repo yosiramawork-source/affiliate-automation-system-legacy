@@ -1,0 +1,773 @@
+# Affiliate Automation System — Master Design v0.1
+
+## 1. Tujuan dan Prinsip
+
+Sistem ini mengelola siklus affiliate marketing sebagai rangkaian domain yang saling terhubung:
+
+Product Discovery → Product Selection → Content Opportunity → Script → Content → Publishing → Performance → Optimization → kembali memengaruhi Product Selection.
+
+Sistem dipisahkan menjadi beberapa workflow independen. n8n bertugas mengorkestrasi pekerjaan, sementara PostgreSQL menyimpan seluruh business state, keputusan, approval, hasil integrasi, dan audit trail yang durable.
+
+| Keputusan | Status |
+|---|---|
+| PostgreSQL adalah durable source of truth untuk business state. | FINAL |
+| n8n adalah orchestration layer, bukan sumber status bisnis. | FINAL |
+| Workflow dipisahkan berdasarkan tanggung jawab domain, bukan digabung menjadi satu workflow besar. | FINAL |
+| Semua external side effect membutuhkan idempotency dan pencatatan attempt. | FINAL |
+| Default publishing pada MVP adalah assisted publishing dengan kontrol manusia. | FINAL |
+| Sistem dirancang untuk satu operator/brand lebih dahulu, tanpa membangun multi-tenant enterprise platform. | FINAL |
+| Platform affiliate, channel konten, API, dan atribusi penjualan yang dipakai belum dipilih. | OPEN DECISION |
+| Bentuk UI untuk review/approval—dashboard khusus, database UI, atau tool operasional lain—belum dipilih. | OPEN DECISION |
+
+---
+
+## 2. Batas Sistem
+
+### In scope
+
+- Mengumpulkan dan menyimpan kandidat produk serta affiliate offer.
+- Menilai, memilih, dan menyetujui offer untuk dipromosikan.
+- Membuat content opportunity, script, brief produksi, dan aset konten.
+- Mendukung assisted publishing atau publishing via API yang telah diverifikasi.
+- Menyimpan status post dan data performa dari platform konten maupun affiliate program.
+- Menghasilkan insight dan rekomendasi yang memengaruhi seleksi berikutnya.
+- Menyediakan audit trail, approval queue, retry state, dan failure handling.
+
+### Out of scope V1
+
+- Memprediksi revenue menggunakan machine learning.
+- Autonomous multi-agent system yang mengambil keputusan bisnis sendiri.
+- Scaling ke banyak brand, banyak operator, dan puluhan platform.
+- Enterprise BI, data warehouse besar, atau real-time analytics.
+- Autonomous account actions yang dapat merusak reputasi akun.
+- Automatic publishing tanpa approval dan tanpa verifikasi hasil.
+- Recommendation engine kompleks.
+- Distributed system, event streaming cluster, atau infrastruktur skala besar.
+
+---
+
+## 3. Arsitektur Konseptual
+
+```text
+External Product / Affiliate Sources
+                │
+                ▼
+        Product Research Workflow
+                │
+                ▼
+ PostgreSQL: Product + Offer + Research State
+                │
+                ▼
+       Product Selection Workflow
+                │
+         Human approval
+                ▼
+      Content Generation Workflow
+                │
+         Script approval
+                ▼
+       Content Production Workflow
+                │
+         Content approval
+                ▼
+          Publishing Workflow
+                │
+  Platform / manual assisted action
+                ▼
+      Performance Tracking Workflow
+                │
+                ▼
+         Optimization Workflow
+                │
+   Recommendation + selection feedback
+                └──────────────► Product Selection
+```
+
+### Komponen utama
+
+| Komponen | Tanggung jawab | Status |
+|---|---|---|
+| PostgreSQL | Business state, audit, approvals, retries, entity relationship, performance history. | FINAL |
+| n8n | Scheduler, connector orchestration, notification, retry trigger, webhook handling, handoff execution. | FINAL |
+| Domain write boundary | Menjalankan validasi dan state transition eksplisit sebelum business state berubah. Bisa berupa thin service atau database transaction boundary. | FINAL sebagai kebutuhan; bentuk implementasinya OPEN DECISION |
+| Object storage | Menyimpan video, gambar, audio, thumbnail, dan dokumen kreatif. PostgreSQL hanya menyimpan metadata dan referensi aset. | ASSUMPTION |
+| Human review surface | Menampilkan approval queue, brief, script, performa, dan exception. | FINAL sebagai kebutuhan; implementasi OPEN DECISION |
+| AI/content provider | Membantu ide, script, caption, atau asset generation. Tidak menjadi source of truth. | ASSUMPTION |
+| Publishing integrations | API platform atau assisted manual publishing. | OPEN DECISION |
+| Observability stack | Structured logs, alerting, dashboard kesehatan workflow, dan correlation search. | FINAL sebagai kebutuhan; tool OPEN DECISION |
+| Secret manager | Menyimpan credential API, token, dan key terpisah dari database bisnis. | FINAL |
+
+---
+
+## 4. Ownership Boundary
+
+Business state tidak boleh bergantung pada status execution n8n.
+
+| Lapisan | Memiliki | Tidak boleh menjadi sumber kebenaran untuk |
+|---|---|---|
+| PostgreSQL domain tables | Product, offer, selection, content, post, metrics, approval, retry, audit. | Tidak relevan |
+| n8n execution | Status teknis run, connector task, scheduler, transform sementara. | Status produk, hasil approval, status post, atau status performa |
+| Object storage | Binary asset. | Metadata bisnis, ownership, approval, atau lifecycle content |
+| External platform | Post eksternal dan raw metric platform. | Keputusan internal, content lifecycle, atau audit internal |
+| Human operator | Approval dan keputusan bisnis yang dicatat. | State tidak tercatat atau keputusan informal tanpa audit |
+
+---
+
+## 5. Lifecycle Domain
+
+### 5.1 Product lifecycle
+
+Product adalah representasi canonical dari barang/jasa yang mungkin dipromosikan. Product tidak otomatis “selected” secara global, karena product yang sama dapat dipilih kembali untuk campaign atau periode berbeda.
+
+```text
+discovered
+  → enriched
+  → eligible
+  → candidate
+  → retired
+
+eligible → ineligible
+candidate → eligible
+ineligible → enriched
+```
+
+- `discovered`: ditemukan dari sumber, belum cukup data.
+- `enriched`: metadata minimum telah tersedia.
+- `eligible`: memenuhi syarat dasar untuk dievaluasi.
+- `candidate`: masuk dalam selection batch tertentu.
+- `ineligible`: tidak layak dipromosikan saat ini.
+- `retired`: tidak lagi relevan atau produk tidak tersedia.
+
+Keputusan: status `selected` tidak ditempatkan pada Product. Pemilihan adalah state milik `selection_decision`.  
+Status: FINAL.
+
+### 5.2 Affiliate offer lifecycle
+
+Affiliate offer adalah penawaran promosi spesifik untuk sebuah product dari merchant/program tertentu. Satu product dapat mempunyai banyak offer.
+
+```text
+discovered
+  → validation_pending
+  → active
+  → paused
+  → expired
+  → rejected
+  → unknown
+```
+
+- `active`: link, program, komisi, availability, dan batas promosi dianggap valid.
+- `paused`: temporer tidak dipakai.
+- `expired`: tidak berlaku lagi.
+- `rejected`: tidak dapat dipromosikan karena kebijakan, komisi, reputasi, atau alasan lain.
+- `unknown`: hasil verifikasi eksternal tidak jelas; tidak boleh dipilih otomatis.
+
+### 5.3 Content lifecycle
+
+Content opportunity adalah hipotesis promosi. Content item adalah satu karya konten yang dieksekusi dari opportunity tersebut.
+
+```text
+proposed
+  → approved_for_script
+  → script_ready
+  → script_approved
+  → in_production
+  → content_ready
+  → content_approved
+  → scheduled
+  → publishing
+  → published
+  → tracking
+  → completed
+```
+
+State alternatif:
+
+```text
+proposed / script_ready / content_ready / scheduled
+  → rejected
+  → cancelled
+  → blocked
+```
+
+Revisi script atau content tidak menghapus versi sebelumnya. State dapat kembali ke tahap sebelumnya melalui revisi yang tercatat.
+
+### 5.4 Published post lifecycle
+
+```text
+planned
+  → publish_requested
+  → awaiting_approval
+  → approved_to_publish
+  → publishing
+  → published
+  → tracking_active
+  → archived
+```
+
+State exception:
+
+```text
+publishing → failed_retryable
+publishing → failed_terminal
+publishing → outcome_unknown
+published → removed_or_unavailable
+```
+
+`outcome_unknown` penting ketika request publish timeout atau platform tidak memberi respons jelas. Sistem harus melakukan reconciliation terlebih dahulu; tidak boleh langsung mencoba publish ulang.
+
+### 5.5 Performance data lifecycle
+
+```text
+expected
+  → collecting
+  → received
+  → validated
+  → aggregated
+  → evaluated
+```
+
+State exception:
+
+```text
+collecting → unavailable
+received → invalid
+validated → superseded
+```
+
+Data metric harus bersifat append-only atau versioned. Nilai yang belum tersedia tidak boleh diterjemahkan sebagai nol.
+
+---
+
+## 6. Workflow Architecture
+
+### 6.1 Product Research
+
+| Area | Design |
+|---|---|
+| Tujuan | Menemukan, memperkaya, dan menyimpan product serta affiliate offer dari sumber yang disetujui. |
+| Trigger | Scheduled run, manual research request, import manual, atau source webhook. |
+| Input | Source configuration, market/context, research scope, kategori, batas waktu, dan correlation ID. |
+| Output | Research run, product observation, product canonicalization, offer observation, dan status eligibility awal. |
+| Business state | `research_run`, `product`, `product_identifier`, `product_observation`, `affiliate_offer`, `offer_observation`. |
+| External dependency | Marketplace, affiliate network, merchant site, manual import, atau provider riset. Semua masih ASSUMPTION sampai diverifikasi. |
+| Success state | Research run `completed`; hasil observasi persisted; product/offer valid masuk `enriched` atau `validation_pending`. |
+| Failure state | `failed_retryable`, `failed_terminal`, atau `partial_complete`. Partial result tetap dipertahankan. |
+| Retry behavior | Retry hanya untuk timeout, 429, dan 5xx. Validation/auth failure menjadi terminal dan membuat action item. |
+| Idempotency | Satu run source/scope/window memakai idempotency key. Observation dibedakan dengan source, external identifier, dan waktu observasi. |
+| Human approval | Diperlukan untuk duplicate merge yang ambigu, sumber yang tidak dipercaya, atau offer dengan claim/policy tidak jelas. |
+| Handoff | Menerbitkan `ProductResearchCompleted` dan membuat kandidat eligible untuk Product Selection. |
+
+Catatan: Product Research tidak boleh langsung memilih atau menghasilkan konten.
+
+### 6.2 Product Selection
+
+| Area | Design |
+|---|---|
+| Tujuan | Mengubah product dan offer eligible menjadi keputusan promosi yang dapat dipertanggungjawabkan. |
+| Trigger | Research selesai, selection batch terjadwal, atau review manual. |
+| Input | Product/offer eligible, scoring rubric version, channel/brand context, constraint bisnis, dan performance feedback sebelumnya. |
+| Output | `selection_decision`, ranking, rationale, score snapshot, serta content opportunity draft untuk pilihan yang disetujui. |
+| Business state | `selection_batch`, `selection_decision`, score snapshot, approval record. |
+| External dependency | Tidak wajib. Bila memakai market trend/competitor data, dependency bersifat ASSUMPTION. |
+| Success state | Decision `approved` atau `rejected`, dengan alasan dan reviewer tercatat. |
+| Failure state | `blocked_insufficient_data`, `failed_retryable`, atau `failed_terminal`. |
+| Retry behavior | Recompute hanya jika input snapshot berubah atau run gagal teknis. Jangan mengubah keputusan approved tanpa membuat versi/batch baru. |
+| Idempotency | Satu selection batch dengan context dan input snapshot yang sama tidak boleh membuat duplicate decision. |
+| Human approval | Wajib pada MVP sebelum offer menghasilkan content opportunity. |
+| Handoff | Decision approved membuat `ContentOpportunityCreated`. |
+
+Scoring rubric awal sebaiknya deterministik dan versioned, misalnya relevansi audience, komisi, harga, kualitas bukti produk, ketersediaan, kebijakan promosi, dan risiko claim.
+
+Nilai bobot serta ambang kelulusan: OPEN DECISION.
+
+### 6.3 Content Generation
+
+| Area | Design |
+|---|---|
+| Tujuan | Membuat content opportunity, angle, brief, CTA, disclosure requirement, dan script version. |
+| Trigger | Selection decision disetujui atau content brief dibuat manual. |
+| Input | Approved offer, product facts, audience/channel context, campaign constraint, content policy, dan content format. |
+| Output | Content opportunity, script versions, metadata claim, CTA/link intent, dan approval request. |
+| Business state | `content_opportunity`, `content_item`, `script_version`, `approval_request`. |
+| External dependency | AI provider opsional; product facts dari PostgreSQL adalah input authoritative. |
+| Success state | Script berada pada `script_ready`; setelah review menjadi `script_approved`. |
+| Failure state | `blocked_missing_facts`, `blocked_policy_review`, `failed_retryable`, atau `failed_terminal`. |
+| Retry behavior | Retry generation teknis dengan key yang sama. Script baru harus menjadi versi baru, bukan overwrite script approved. |
+| Idempotency | Berdasarkan content opportunity, intended format, prompt/template version, dan generation attempt key. |
+| Human approval | Wajib pada MVP untuk script, factual claim, CTA, disclosure, dan brand suitability. |
+| Handoff | Script approved membuat production request untuk Content Production. |
+
+Content Generation tidak boleh mengarang factual product claim. Jika fakta tidak tersedia, workflow masuk `blocked_missing_facts`.
+
+### 6.4 Content Production
+
+| Area | Design |
+|---|---|
+| Tujuan | Mengubah script approved menjadi aset kreatif yang siap dipublikasikan. |
+| Trigger | Script approved atau production task dibuat manual. |
+| Input | Approved script, production brief, asset guideline, format target, dan owner produksi. |
+| Output | Content asset version, caption/final metadata, quality review, dan content approval request. |
+| Business state | `production_task`, `creative_asset`, `content_version`, `content_item`, approval record. |
+| External dependency | Editor video, camera, generator asset, object storage, atau creator manusia. |
+| Success state | Content `content_ready`, lalu `content_approved`. |
+| Failure state | `blocked_waiting_creator`, `needs_revision`, `failed_asset_upload`, atau `cancelled`. |
+| Retry behavior | Retry upload dan technical render. Creative revision selalu membentuk version baru. |
+| Idempotency | Asset import memakai checksum/content hash; task completion tidak boleh membuat duplicate content version. |
+| Human approval | Wajib pada MVP: visual quality, policy compliance, disclosure visibility, dan final CTA. |
+| Handoff | Content approved membuat publication request. |
+
+### 6.5 Publishing
+
+| Area | Design |
+|---|---|
+| Tujuan | Menjadwalkan atau membantu posting content yang approved ke channel target, lalu menyimpan hasilnya. |
+| Trigger | Content approved, publish schedule due, atau operator meminta assisted publishing. |
+| Input | Approved content version, platform target, caption, media references, publish time, affiliate link policy, dan approval status. |
+| Output | Publication request, external post identifier atau manual confirmation, published post record, dan tracking window. |
+| Business state | `publishing_target`, `publication_request`, `published_post`, `integration_attempt`. |
+| External dependency | Social platform API atau workflow manual. Ketersediaan API adalah OPEN DECISION. |
+| Success state | `published` dengan canonical URL/external post ID, atau `manual_pending_confirmation` hingga operator memasukkan bukti posting. |
+| Failure state | `failed_retryable`, `failed_terminal`, atau `outcome_unknown`. |
+| Retry behavior | Untuk timeout setelah request publish, lakukan reconciliation berdasarkan external idempotency token, URL, timestamp, atau post fingerprint sebelum retry. |
+| Idempotency | Unik per content version, publishing target, intended publish instance, dan external idempotency token. |
+| Human approval | Wajib untuk MVP sebelum publish. Assisted manual publishing adalah default. |
+| Handoff | Published post menghasilkan `PostPublished` dan jadwal Performance Tracking. |
+
+### 6.6 Performance Tracking
+
+| Area | Design |
+|---|---|
+| Tujuan | Mengumpulkan dan memvalidasi performa post serta affiliate outcome berdasarkan window waktu yang jelas. |
+| Trigger | Post published, scheduled measurement window, source webhook, atau import manual. |
+| Input | Published post, external IDs, metric definitions, attribution window, data source, dan time range. |
+| Output | Raw metric observations, validated snapshots, rollups, completeness status, dan performance evaluation input. |
+| Business state | `performance_snapshot`, `performance_rollup`, `tracking_window`, integration attempt. |
+| External dependency | Platform analytics, affiliate dashboard/API, manual import. Semua harus diverifikasi. |
+| Success state | Snapshot tervalidasi atau ditandai `unavailable` dengan alasan. |
+| Failure state | `failed_retryable`, `failed_terminal`, `partial_data`, atau `blocked_missing_access`. |
+| Retry behavior | Retry data fetch sesuai rate limit. Late-arriving data dibuat sebagai revisi snapshot, bukan overwrite tanpa jejak. |
+| Idempotency | Berdasarkan source, subject, metric window, observation timestamp, dan revision. |
+| Human approval | Tidak rutin; diperlukan untuk mapping metric ambigu, data manual anomali, atau atribusi yang meragukan. |
+| Handoff | Metric window yang cukup lengkap menerbitkan `PerformanceWindowEvaluated` untuk Optimization. |
+
+### 6.7 Optimization
+
+| Area | Design |
+|---|---|
+| Tujuan | Mengubah data performa menjadi insight, rekomendasi, dan feedback terstruktur untuk selection/content berikutnya. |
+| Trigger | Tracking window selesai, review mingguan, atau manual optimization cycle. |
+| Input | Performance rollup, selection rationale, content attributes, offer status, dan rubric version. |
+| Output | Optimization cycle, recommendation, learning record, dan selection feedback. |
+| Business state | `optimization_cycle`, `optimization_recommendation`, `selection_feedback`, audit record. |
+| External dependency | Tidak wajib. Model analisis atau AI summary bersifat optional. |
+| Success state | Recommendation `ready_for_review`, lalu `accepted`, `rejected`, atau `deferred`. |
+| Failure state | `blocked_insufficient_data`, `failed_retryable`, atau `failed_terminal`. |
+| Retry behavior | Recompute menghasilkan versi cycle baru apabila input metric direvisi. |
+| Idempotency | Satu scope evaluasi, metric window, dan analysis version menghasilkan satu cycle aktif. |
+| Human approval | Wajib pada MVP sebelum recommendation memengaruhi rubric, product selection, atau content strategy. |
+| Handoff | Recommendation accepted menciptakan `SelectionFeedbackAvailable` untuk selection batch berikutnya. |
+
+Optimization pada MVP tidak mengubah score threshold atau memilih product secara otomatis.
+
+---
+
+## 7. Canonical Data Model PostgreSQL
+
+### 7.1 Context dan source
+
+| Table | Tujuan dan field penting | Relationship, constraint, index, lifecycle, ownership |
+|---|---|---|
+| `operating_context` | Context operasional seperti brand, audience, market, channel strategy, dan timezone. PK: `context_id`. | Satu context cukup untuk MVP, tetapi model mendukung lebih dari satu. Index status. Dimiliki configuration domain. |
+| `integration_source` | Mendefinisikan sumber riset, affiliate network, platform analytics, atau publishing target. Field: type, provider, status, credential reference, rate-limit policy. PK: `source_id`. | Unique scoped pada `(context_id, provider, source_role)`, bukan global. Status active/paused/disabled. Credential asli tidak disimpan di sini. Dimiliki integration domain. |
+| `research_run` | Rekam permintaan dan hasil run riset. Field: scope, source, started/ended time, status, idempotency key, correlation ID. PK: `research_run_id`. | Unique `(source_id, idempotency_key)`. Index `(status, next_retry_at)` dan `(correlation_id)`. Dimiliki Product Research. |
+
+### 7.2 Product dan offer
+
+| Table | Tujuan dan field penting | Relationship, constraint, index, lifecycle, ownership |
+|---|---|---|
+| `product` | Canonical product. Field: name, normalized name, category, brand, facts completeness, lifecycle state, canonical attributes. PK: `product_id`. | Tidak ada unique global untuk nama product. Index `(lifecycle_state, category)` dan normalized search fields. Dimiliki Product Catalog. |
+| `product_identifier` | Identifier product seperti GTIN, merchant SKU, canonical URL, atau source ID. PK: `product_identifier_id`. | Unique `(identifier_namespace, normalized_identifier)` hanya jika namespace memang menjamin global uniqueness; SKU harus scoped dengan merchant/source. Index lookup identifier. Dimiliki Product Catalog. |
+| `product_observation` | Snapshot data yang ditemukan dari source: price, stock, rating, description, raw reference, observed time. PK: `product_observation_id`. | Banyak observation ke satu product; satu research run ke banyak observation. Unique natural key `(source_id, external_product_id, observed_at)` bila external ID tersedia. Append-only. Dimiliki Product Research. |
+| `affiliate_program` | Program/merchant yang menawarkan affiliate. Field: provider, merchant name, policy reference, status. PK: `program_id`. | Unique scoped `(source_id, external_program_id)` bila tersedia. Index status/provider. Dimiliki Affiliate domain. |
+| `affiliate_offer` | Offer promosi spesifik. Field: product ID, program ID, external offer ID, destination URL reference, commission model/value, currency, availability state, validity dates, disclosure requirements. PK: `offer_id`. | Banyak offer untuk satu product. Unique `(program_id, external_offer_id)` bila external ID stabil; tanpa global uniqueness URL. Index `(product_id, state)`, `(state, expires_at)`. Dimiliki Affiliate domain. |
+| `offer_observation` | Snapshot perubahan komisi, price, stock, kebijakan, atau link validity. PK: `offer_observation_id`. | Banyak ke satu offer; append-only. Index `(offer_id, observed_at desc)`. Dimiliki Product Research. |
+
+### 7.3 Selection
+
+| Table | Tujuan dan field penting | Relationship, constraint, index, lifecycle, ownership |
+|---|---|---|
+| `selection_batch` | Wadah satu proses seleksi untuk context dan periode tertentu. Field: rubric version, scope, input cutoff, status, correlation ID. PK: `selection_batch_id`. | Unique `(context_id, selection_purpose, input_cutoff, rubric_version)` sesuai granularity yang ditetapkan. Index `(status, created_at)`. Dimiliki Product Selection. |
+| `selection_decision` | Keputusan terhadap satu offer dalam batch. Field: score snapshot, rationale, selected/rejected status, reviewer, decision time. PK: `selection_decision_id`. | Banyak decision per batch; satu offer bisa muncul pada banyak batch. Unique `(selection_batch_id, offer_id)`. Index `(offer_id, decision_status)`. Dimiliki Product Selection. |
+| `selection_feedback` | Feedback dari performance/optimization untuk batch masa depan. Field: signal type, strength, supporting evidence reference, accepted status. PK: `feedback_id`. | Link ke offer, product, content attributes, atau context sesuai jenis signal. Index `(context_id, active, created_at)`. Dimiliki Optimization. |
+
+### 7.4 Content
+
+| Table | Tujuan dan field penting | Relationship, constraint, index, lifecycle, ownership |
+|---|---|---|
+| `content_opportunity` | Hipotesis konten yang lahir dari decision approved. Field: offer ID, angle, audience, content format, objective, priority, lifecycle state. PK: `opportunity_id`. | Satu selection decision dapat menghasilkan beberapa opportunity. Unique `(selection_decision_id, opportunity_key)` untuk mencegah duplikasi angle yang sama dalam scope yang sama. Dimiliki Content Generation. |
+| `content_item` | Unit konten yang dieksekusi. Field: opportunity ID, format, lifecycle status, active version ID, intended CTA, compliance status. PK: `content_id`. | Satu opportunity dapat menghasilkan beberapa content item/varian. Index `(status, scheduled_at)` dan `(offer_id melalui opportunity)`. Dimiliki Content domain. |
+| `script_version` | Versi script yang immutable. Field: content ID, version number, source method, template version, factual references, approval status, reviewer. PK: `script_version_id`. | Unique `(content_id, version_number)`. Index `(content_id, approval_status)`. Dimiliki Content Generation. |
+| `production_task` | Pekerjaan produksi manusia atau tool. Field: content ID, assignee, due date, status, brief reference. PK: `production_task_id`. | Index `(status, assignee, due_at)`. Dimiliki Content Production. |
+| `creative_asset` | Metadata asset binary. Field: content version, asset type, storage URI, checksum, duration, dimensions, source, rights status. PK: `asset_id`. | Unique `(storage_uri)` dan checksum index; checksum tidak harus unique global karena asset yang sama dapat dipakai legal di beberapa content. Dimiliki Content Production. |
+| `content_version` | Paket konten final yang dapat dipublish: asset references, caption, CTA, disclosure, version number, approval status. PK: `content_version_id`. | Unique `(content_id, version_number)`. Index `(content_id, approval_status)`. Dimiliki Content Production. |
+
+### 7.5 Publishing dan performance
+
+| Table | Tujuan dan field penting | Relationship, constraint, index, lifecycle, ownership |
+|---|---|---|
+| `publishing_target` | Metadata akun/channel tujuan. Field: platform, account reference, channel type, status, policy profile. PK: `target_id`. | Unique scoped `(context_id, platform, account_reference)`. Tidak menyimpan token. Dimiliki Publishing configuration. |
+| `publication_request` | Intent publish yang durable. Field: content version, target, scheduled time, state, idempotency key, approval reference, external request reference. PK: `publication_request_id`. | Unique `(target_id, idempotency_key)`. Index `(state, scheduled_at)` dan retry index. Dimiliki Publishing. |
+| `published_post` | Hasil publikasi aktual. Field: publication request, external post ID, canonical URL, published time, post lifecycle state, external status. PK: `published_post_id`. | Unique `(target_id, external_post_id)` jika external ID tersedia. Satu request dapat memiliki nol atau satu post pada MVP; multi-post/carousel variants adalah future scope. Dimiliki Publishing. |
+| `tracking_window` | Menentukan kapan metric harus dikumpulkan. Field: post ID, metric window type, starts/ends, completeness status. PK: `tracking_window_id`. | Unique `(published_post_id, window_type, starts_at, ends_at)`. Index `(status, next_collection_at)`. Dimiliki Performance Tracking. |
+| `performance_snapshot` | Raw metric observation. Field: subject type/ID, source, metric name, metric value, unit, window, observed time, revision, validity state. PK: `snapshot_id`. | Unique `(source_id, subject_type, subject_id, metric_name, window_start, window_end, revision)`. Index subject/window and source/observed time. Append-only. Dimiliki Performance Tracking. |
+| `performance_rollup` | Normalized/aggregated metrics untuk evaluasi. Field: subject, metric set version, window, values, completeness, calculated time. PK: `rollup_id`. | Unique `(subject_type, subject_id, rollup_type, window_start, window_end, calculation_version)`. Dimiliki Performance Tracking. |
+
+### 7.6 Optimization, approval, dan audit
+
+| Table | Tujuan dan field penting | Relationship, constraint, index, lifecycle, ownership |
+|---|---|---|
+| `optimization_cycle` | Evaluasi suatu scope berdasarkan performance window. Field: scope, analysis version, input cutoff, state, correlation ID. PK: `optimization_cycle_id`. | Unique active cycle per `(context_id, scope_key, input_cutoff, analysis_version)`. Index state/created time. Dimiliki Optimization. |
+| `optimization_recommendation` | Rekomendasi yang dapat diterima/ditolak. Field: cycle ID, recommendation type, evidence refs, expected impact hypothesis, status, reviewer. PK: `recommendation_id`. | Index `(status, recommendation_type)`. Tidak langsung mengubah selection data. Dimiliki Optimization. |
+| `approval_request` | Approval queue yang generic namun referensial. Field: subject type/ID, approval type, requested by, state, decision, reviewer, rationale. PK: `approval_id`. | Unique active approval per `(subject_type, subject_id, approval_type)`. Index `(state, requested_at)`. Dimiliki Governance domain. |
+| `business_event_outbox` | Event durable yang siap di-handoff ke workflow lain. Field: event type, aggregate type/ID, payload version, correlation/causation IDs, status, idempotency key. PK: `event_id`. | Unique `(producer, idempotency_key)`. Index `(delivery_status, available_at)`. Dimiliki platform/domain boundary. |
+| `integration_attempt` | Rekam setiap external call. Field: operation, source, request fingerprint, attempt count, response class, external reference, error classification. PK: `attempt_id`. | Index `(operation, aggregate_id, created_at)` dan `(retry_state, next_retry_at)`. Dimiliki Integration layer. |
+| `audit_log` | Jejak siapa/apa yang mengubah business state. Field: actor, action, entity reference, before/after summary, time, correlation ID. PK: `audit_id`. | Append-only. Index entity reference and correlation ID. Dimiliki Governance domain. |
+
+---
+
+## 8. Relationship Inti
+
+```text
+Product
+  ├── Product Observations
+  ├── Product Identifiers
+  └── Affiliate Offers
+        ├── Offer Observations
+        └── Selection Decisions
+              └── Content Opportunities
+                    └── Content Items
+                          ├── Script Versions
+                          ├── Production Tasks
+                          └── Content Versions
+                                └── Publication Requests
+                                      └── Published Posts
+                                            ├── Tracking Windows
+                                            └── Performance Snapshots / Rollups
+
+Performance Rollups
+  └── Optimization Cycles
+        └── Optimization Recommendations
+              └── Selection Feedback
+                    └── Selection Batch berikutnya
+```
+
+---
+
+## 9. State Transition Rules
+
+1. Perubahan state harus eksplisit, tervalidasi, dan menyimpan actor serta alasan.
+2. Setiap transition menggunakan expected current state untuk mencegah race condition.
+3. Entity approved tidak boleh di-overwrite; perubahan material harus membuat versi atau revisi.
+4. Status business entity dan status orchestration run dipisahkan.
+5. Event handoff dibuat dalam transaksi yang sama dengan perubahan state bisnis melalui outbox pattern.
+6. Event dapat dikirim lebih dari sekali; consumer harus idempotent.
+7. Event yang gagal dikonsumsi tidak mengubah event asal menjadi hilang; ia tetap dapat di-retry atau diparkir sebagai exception.
+
+Status: FINAL.
+
+---
+
+## 10. Inter-Workflow Contract
+
+Semua handoff menggunakan envelope minimal berikut:
+
+| Field | Fungsi |
+|---|---|
+| `event_id` | Identifier unik event. |
+| `event_type` | Nama event bisnis yang versioned. |
+| `schema_version` | Versi kontrak payload. |
+| `occurred_at` | Waktu event bisnis terjadi. |
+| `producer` | Workflow/domain asal. |
+| `correlation_id` | Identifier perjalanan bisnis end-to-end. |
+| `causation_id` | Event atau command yang menyebabkan event ini. |
+| `aggregate_type` dan `aggregate_id` | Entity utama yang berubah. |
+| `idempotency_key` | Kunci deduplikasi consumer. |
+| `payload_reference` atau payload terstruktur | Data minimum untuk consumer; entity detail tetap dibaca dari PostgreSQL. |
+
+| Producer | Contract | Consumer |
+|---|---|---|
+| Product Research | `ProductResearchCompleted` | Product Selection |
+| Product Selection | `SelectionDecisionApproved` | Content Generation |
+| Content Generation | `ScriptApproved` | Content Production |
+| Content Production | `ContentApprovedForPublishing` | Publishing |
+| Publishing | `PostPublished` | Performance Tracking |
+| Performance Tracking | `PerformanceWindowEvaluated` | Optimization |
+| Optimization | `SelectionFeedbackAvailable` | Product Selection |
+
+Payload event sebaiknya minimal. Consumer mengambil data canonical terbaru dari PostgreSQL menggunakan entity ID, bukan menganggap payload event sebagai source of truth penuh.
+
+---
+
+## 11. ID dan Correlation Strategy
+
+| Identifier | Aturan |
+|---|---|
+| Primary ID | UUIDv7 atau identifier time-sortable setara untuk seluruh entity internal. |
+| External ID | Disimpan bersama source/platform namespace; tidak dianggap unik global. |
+| Correlation ID | Dibuat ketika selection batch atau content journey dimulai; dibawa melalui seluruh workflow sampai optimization. |
+| Causation ID | Menunjuk event/command langsung yang memicu transition. |
+| Idempotency key | Dibuat per operation dan scope side effect; stabil untuk retry operation yang sama. |
+| Version number | Wajib pada script, content version, calculation/rubric, dan data snapshot revision. |
+| Request fingerprint | Hash dari input external call untuk investigasi duplicate atau hasil tidak jelas. |
+
+Status: FINAL.
+
+---
+
+## 12. Strategi Idempotency
+
+| Area | Scope idempotency |
+|---|---|
+| Research | Source + scope + scheduled window atau manual request key. |
+| Product observation | Source + external product ID + observation time/fingerprint. |
+| Selection | Selection batch + offer ID. |
+| Script generation | Content opportunity + intended content format + template/prompt version + generation key. |
+| Asset ingestion | Asset checksum dan production task completion key. |
+| Publishing | Target + content version + intended publish instance. |
+| External publish | External platform idempotency token jika didukung; jika tidak, reconciliation fingerprint. |
+| Performance ingestion | Source + entity + metric + time window + revision. |
+| Optimization | Evaluation scope + input cutoff + analysis version. |
+| Event consumption | Consumer name + event ID atau consumer-specific idempotency key. |
+
+Kebijakan utama: duplicate execution boleh terjadi; duplicate business effect tidak boleh terjadi.
+
+---
+
+## 13. Retry dan Failure Handling
+
+### Error classification
+
+| Class | Contoh | Tindakan |
+|---|---|---|
+| Retryable | Timeout, 429, 5xx, network failure sementara. | Retry dengan exponential backoff dan jitter. |
+| Reconcile first | Publish timeout, webhook duplicate, external result ambigu. | Cari hasil eksternal sebelum retry side effect. |
+| Terminal | Credential invalid, permission denied, request schema invalid, policy violation. | Hentikan auto-retry; buat action item. |
+| Business blocked | Data produk kurang, approval belum ada, asset belum tersedia. | State `blocked`; tunggu input/manusia. |
+| Partial | Sebagian source/metric berhasil. | Simpan hasil yang valid; tandai scope yang belum lengkap. |
+
+### Kebijakan retry
+
+- Batas retry, interval, dan rate-limit policy harus configurable per integration source.
+- Retry state disimpan di PostgreSQL, termasuk `next_retry_at`, error class, dan attempt count.
+- n8n boleh menjadwalkan retry, tetapi tidak menjadi satu-satunya penyimpan retry state.
+- Tidak ada auto-retry publish ketika status hasil publish belum pasti.
+- Failure yang memerlukan manusia harus menghasilkan approval/action queue yang jelas.
+
+Status: FINAL.
+
+---
+
+## 14. Human-in-the-Loop
+
+| Titik | Alasan |
+|---|---|
+| Product/offer ambiguity | Mencegah duplicate merge salah, product ilegal, atau offer tidak valid. |
+| Product Selection | Memastikan keputusan promosi mempertimbangkan reputasi, audience fit, dan risiko. |
+| Script approval | Mengontrol factual claim, disclosure affiliate, CTA, dan brand voice. |
+| Content approval | Mengontrol kualitas, hak penggunaan asset, dan policy platform. |
+| Publishing approval | Menghindari posting salah, link salah, atau timing yang tidak tepat. |
+| Outcome publish tidak jelas | Mencegah duplicate post. |
+| Anomali performance | Mencegah data salah memengaruhi keputusan berikutnya. |
+| Optimization recommendation | Mencegah sistem mengubah strategi bisnis secara otonom pada MVP. |
+
+Status: FINAL.
+
+---
+
+## 15. External Integration Boundary
+
+External integration harus dianggap tidak reliabel hingga terbukti sebaliknya.
+
+| Integrasi | Boundary |
+|---|---|
+| Product source | Data luar diperlakukan sebagai observation, bukan langsung canonical fact. |
+| Affiliate network | Link, commission, attribution, dan availability harus versioned serta diberi waktu observasi. |
+| AI provider | Output adalah draft. Tidak boleh mengubah approved state tanpa review. |
+| Object storage | Hanya menyimpan binary; PostgreSQL menyimpan metadata, hash, lifecycle, dan ownership. |
+| Social publishing API | Harus diverifikasi capability, idempotency, rate limit, media restriction, dan post lookup. |
+| Analytics API | Nilai null, late-arriving, revised, dan unavailable harus dibedakan dari nilai nol. |
+| Manual action | Harus menghasilkan record konfirmasi, external URL/ID jika ada, dan actor audit. |
+
+Platform spesifik dan capability detail: OPEN DECISION.
+
+---
+
+## 16. Audit dan Observability
+
+### Audit minimum
+
+- Siapa atau workflow apa yang membuat/mengubah entity.
+- Approval decision, reviewer, alasan, dan waktu.
+- State transition sebelum dan sesudah.
+- Input snapshot/rubric/template version yang digunakan untuk selection atau generation.
+- Semua external integration attempt beserta error class dan external reference.
+- Correlation ID yang dapat ditelusuri dari product discovery hingga optimization.
+
+### Observability minimum
+
+| Sinyal | Contoh |
+|---|---|
+| Workflow health | Run selesai/gagal/partial, duration, queue backlog. |
+| Integration health | Error rate, rate-limit response, credential failure, timeout. |
+| Business funnel | Eligible offer → selected → script approved → published → tracked. |
+| Approval health | Jumlah pending approval dan usia tertua. |
+| Publishing safety | Outcome unknown, duplicate prevention, failed terminal publish. |
+| Data quality | Offer expired tetapi masih active, metric unavailable, product facts missing. |
+
+Tool observability: OPEN DECISION. Kebutuhan observability: FINAL.
+
+---
+
+## 17. Security dan Secret Management Boundary
+
+- API key, OAuth token, password, dan affiliate credential tidak disimpan di business tables, event payload, audit log, atau n8n execution data secara terbuka.
+- Database menyimpan hanya secret reference, credential status, dan metadata non-sensitif.
+- Secret disimpan di secret manager atau credential store terenkripsi yang aksesnya dibatasi.
+- Token publishing dan analytics dipisahkan menurut platform/account dan least privilege.
+- URL affiliate sensitif dapat disimpan dengan pembatasan akses jika mengandung token yang dapat disalahgunakan.
+- Log harus melakukan redaction terhadap authorization header, token, link bertanda tangan, dan PII.
+- Akses manusia dibedakan antara operator, reviewer, dan administrator bila sistem berkembang.
+
+Status: FINAL. Tool secret manager: OPEN DECISION.
+
+---
+
+## 18. Canonical End-to-End Flow
+
+1. Product Research menemukan product dan offer dari source yang disetujui.
+2. Sistem menyimpan raw observation dan memperbarui canonical product/offer tanpa menghapus riwayat.
+3. Offer yang valid masuk ke selection batch.
+4. Product Selection menghitung score berdasarkan rubric version dan feedback historis.
+5. Manusia menyetujui atau menolak selection decision.
+6. Decision approved membuat satu atau beberapa content opportunity.
+7. Content Generation membuat draft angle, brief, script, CTA, dan disclosure.
+8. Manusia menyetujui script.
+9. Content Production menghasilkan asset dan final content version.
+10. Manusia menyetujui content versi final.
+11. Publishing membuat publication request.
+12. Manusia melakukan assisted publishing atau menyetujui API publishing yang telah diverifikasi.
+13. Sistem menyimpan canonical post URL/external ID dan membuat tracking window.
+14. Performance Tracking mengumpulkan metric konten dan affiliate outcome sesuai availability.
+15. Optimization mengevaluasi data yang cukup, membuat recommendation, lalu menunggu human review.
+16. Recommendation yang diterima menciptakan feedback untuk selection batch berikutnya.
+
+### Titik berhenti untuk human input
+
+```text
+Research ambiguity
+      ↓
+Selection approval
+      ↓
+Script approval
+      ↓
+Content approval
+      ↓
+Publish approval / confirmation
+      ↓
+Performance anomaly review
+      ↓
+Optimization recommendation approval
+```
+
+---
+
+## 19. MVP Terkecil yang Berguna
+
+MVP bertujuan memvalidasi satu pertanyaan bisnis: “Apakah pilihan offer dan produksi konten yang lebih terstruktur dapat menghasilkan affiliate revenue atau sinyal menuju revenue?”
+
+### Scope MVP
+
+- Satu operating context.
+- Satu affiliate program atau merchant utama yang sudah diverifikasi.
+- Satu channel konten utama.
+- Product Research dari manual import dan/atau satu source integration yang tervalidasi.
+- Product Selection menggunakan rubric sederhana, versioned, dengan approval manusia.
+- Content Opportunity dan AI-assisted Script Generation.
+- Human-controlled Content Production.
+- Assisted Publishing: operator posting secara manual lalu mencatat URL/external ID.
+- Performance Tracking melalui API yang tersedia atau import manual terstruktur.
+- Tracking minimal: impression/view, engagement, click jika tersedia, conversion/revenue jika tersedia.
+- Optimization mingguan berbasis rule dan review manusia.
+- PostgreSQL, audit log, approval queue, idempotency, dan retry state sejak awal.
+
+### Yang sengaja tidak dilakukan pada MVP
+
+- Full automatic publishing.
+- Video generation end-to-end.
+- Banyak channel sekaligus.
+- Attribution modeling kompleks.
+- Dashboard enterprise.
+- Auto-changing scoring weights.
+- Automated product selection tanpa reviewer.
+- Integrasi dengan semua affiliate network.
+- A/B testing engine formal.
+
+---
+
+## 20. Open Decisions
+
+| Keputusan | Dampak | Status |
+|---|---|---|
+| Affiliate program/merchant pertama | Menentukan bentuk data offer, komisi, link, dan attribution. | OPEN DECISION |
+| Channel konten pertama | Menentukan format asset, publishing flow, dan metric. | OPEN DECISION |
+| Apakah platform mendukung publishing API yang layak | Menentukan apakah MVP cukup assisted publishing atau dapat API-assisted. | OPEN DECISION |
+| Sumber metric affiliate dan batas attribution | Menentukan definisi revenue, conversion, click, serta kelengkapan data. | OPEN DECISION |
+| Definisi audience, niche, dan market | Menentukan selection rubric serta content angle. | OPEN DECISION |
+| Scoring rubric dan threshold awal | Menentukan offer yang diprioritaskan. | OPEN DECISION |
+| Tool approval/review surface | Menentukan pengalaman operasional solo builder. | OPEN DECISION |
+| Object storage dan secret manager | Menentukan integration boundary serta biaya operasional. | OPEN DECISION |
+| Kebijakan disclosure, claim, dan brand safety | Diperlukan sebelum script dan publish automation. | BLOCKER untuk otomatisasi publishing |
+| Hak penggunaan asset dan proses content production | Diperlukan sebelum content production berjalan konsisten. | ASSUMPTION untuk MVP manual |
+
+---
+
+## 21. Implementation Prerequisites
+
+1. Tentukan niche, audience, market, dan satu operating context awal.
+2. Pilih satu affiliate program/merchant yang legal dan aktif.
+3. Verifikasi kebijakan affiliate link, disclosure, content claim, dan larangan promosi.
+4. Pilih satu channel konten utama dan verifikasi publishing/analytics capability.
+5. Putuskan apakah MVP menggunakan assisted publishing atau API publishing.
+6. Tetapkan rubric selection versi pertama dan approval criteria.
+7. Siapkan akses analytics, affiliate reporting, dan source product research.
+8. Siapkan object storage untuk asset serta secret store untuk credential.
+9. Definisikan metric minimum dan attribution window.
+10. Pilih approval/review surface yang nyaman untuk operator tunggal.
+
+---
+
+## 22. Urutan Implementasi yang Direkomendasikan untuk Codex
+
+1. Finalisasi open decisions untuk niche, affiliate program, channel, disclosure policy, dan MVP metric.
+2. Buat schema PostgreSQL core untuk operating context, source, product, observation, affiliate program, dan offer.
+3. Tambahkan audit log, outbox event, integration attempt, correlation ID, dan idempotency policy dasar.
+4. Implementasikan Product Research hanya untuk satu source atau import manual terstruktur.
+5. Implementasikan canonicalization product/offer serta review queue untuk ambiguity dan offer validation.
+6. Implementasikan selection batch, rubric versi pertama, decision record, dan approval flow.
+7. Implementasikan content opportunity, content item, script version, dan script approval flow.
+8. Implementasikan production task, creative asset metadata, content version, dan content approval flow.
+9. Implementasikan assisted publishing record: publication request, manual confirmation, canonical post URL, dan post lifecycle.
+10. Implementasikan performance tracking lewat satu source API atau import manual dengan snapshot versioning.
+11. Implementasikan optimization cycle berbasis rule sederhana serta recommendation approval.
+12. Tambahkan notifikasi operasional, retry scheduler, exception queue, dan dashboard kesehatan minimum.
+13. Setelah MVP stabil dan data nyata tersedia, evaluasi API publishing terbatas dan otomatisasi tambahan yang aman.
+
+---
+
+## 23. Ringkasan Arsitektur Final
+
+Affiliate Automation System dirancang sebagai sistem stateful berbasis PostgreSQL dengan tujuh workflow independen: Product Research, Product Selection, Content Generation, Content Production, Publishing, Performance Tracking, dan Optimization.
+
+n8n mengorkestrasi pekerjaan, connector, scheduler, dan notification, tetapi tidak menyimpan kebenaran bisnis utama. Setiap perubahan penting direkam melalui entity durable, state transition eksplisit, audit record, idempotency key, correlation ID, dan outbox event.
+
+MVP memprioritaskan validasi hasil bisnis melalui satu affiliate program dan satu channel, dengan manusia tetap memegang approval pada selection, script, content, publishing, dan keputusan optimization. Otomatisasi penuh baru dipertimbangkan setelah platform capability, compliance, dan data performa nyata terbukti memadai.

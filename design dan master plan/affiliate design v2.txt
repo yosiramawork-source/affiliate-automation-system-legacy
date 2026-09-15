@@ -1,0 +1,991 @@
+# Affiliate Automation System — Master Design v0.2
+
+## 1. Executive Summary
+
+Master Design v0.2 mempertahankan tujuh domain workflow dari v0.1, tetapi mengubah desain agar:
+
+- Satu automation engine dapat melayani 1 hingga 20 account tanpa menduplikasi workflow.
+- Account menjadi configuration, state, security, rate-limit, dan performance boundary.
+- MVP diperkecil menjadi 12 core tables.
+- Human approval berubah dari “approval di setiap tahap” menjadi “approval berbasis risiko, confidence, dan exception”.
+- Sistem menyimpan jalur historis lengkap: input → content → distribution → performance → sales outcome.
+- Optimization tetap rule-based dan human-reviewed, bukan autonomous optimizer.
+- Content Production dan Publishing memiliki mode yang dapat berubah dari human/manual menjadi assisted lalu automated tanpa redesign domain.
+
+### Perubahan penting dari v0.1
+
+| Area | v0.1 | v0.2 |
+|---|---|---|
+| Account | Context umum; belum menjadi boundary utama. | Account adalah boundary eksplisit untuk konfigurasi, policy, cadence, rate-limit, metrics, dan operasi. |
+| Approval | Approval wajib di banyak tahap. | Approval hanya untuk high-risk, low-confidence, account baru, atau exception. |
+| Data model MVP | Relatif granular, sekitar 20+ entity potensial. | Disederhanakan menjadi 12 core tables dengan record versioned dan append-only. |
+| Learning | Ada optimization feedback. | Ada Historical Sales Learning Layer dengan pemisahan observed data, derived metric, pattern, hypothesis, dan validated rule. |
+| Production | Berorientasi human-controlled. | Memiliki production-mode boundary: human, assisted, automated. |
+| Publishing | Assisted publishing sebagai default. | Tetap assisted pada MVP, tetapi publication contract siap mendukung API automation. |
+| KPI | Funnel dan performance. | KPI utama: revenue per human hour, dengan guardrail conversion, content efficiency, dan account health. |
+
+---
+
+## 2. System Objectives
+
+### Objective utama
+
+Membangun sistem affiliate content operation yang dapat menghasilkan dan memperbaiki keputusan promosi berdasarkan data bisnis nyata, dengan fokus pada:
+
+```text
+Revenue per Human Hour
+```
+
+Sistem tidak dinilai berhasil hanya karena menghasilkan banyak video, memakai API murah, atau memiliki automation tinggi.
+
+### Objective operasional
+
+1. Mengurangi human effort per video menuju ±5 menit pada MVP.
+2. Mengurangi human effort menuju ±1–2 menit pada account yang sudah matang.
+3. Menjaga human review pada keputusan yang memiliki risiko bisnis, reputasi, policy, atau ketidakpastian tinggi.
+4. Menghubungkan hasil penjualan kembali ke product, offer, content, account, dan strategi yang digunakan.
+5. Memungkinkan penambahan account tanpa membuat salinan workflow n8n per account.
+6. Mempertahankan recoverability, auditability, dan idempotency saat external API gagal atau menghasilkan status ambigu.
+
+### Kelayakan target human effort
+
+| Target | Status | Syarat |
+|---|---|---|
+| ±5 menit per video pada MVP | ASSUMPTION | Content harus menggunakan template, source material siap pakai, dan assisted production. |
+| ±1–2 menit per video pada scale | ASSUMPTION | Account sudah mature, approval berbasis exception, asset/rendering sebagian besar otomatis, serta publishing flow cepat. |
+| ±5 menit untuk video yang dibuat manual dari nol | BLOCKER | Tidak realistis jika mencakup filming, editing bespoke, ideasi, dan posting penuh oleh manusia. |
+
+Target tersebut harus diukur sebagai active operator time, bukan elapsed time. Waktu menunggu render, API, approval queue, atau performa platform tidak dihitung sebagai human effort.
+
+---
+
+## 3. Scope dan Non-Scope
+
+### In scope
+
+- Product Research, Product Selection, Content Generation, Content Production, Publishing, Performance Tracking, dan Optimization.
+- Shared automation engine yang parameterized dengan `account_id`.
+- Account-specific policy, audience, niche, schedule, rate limit, platform configuration, dan performance.
+- Human/assisted/automated production mode.
+- Assisted publishing pada MVP dan API publishing sebagai future capability.
+- Historical learning berbasis fakta, metric turunan, rule, dan review manusia.
+- Audit, exception queue, retry state, idempotency, dan observability.
+
+### Non-scope V1
+
+- Machine learning prediction.
+- Autonomous AI agent yang mengubah strategi atau melakukan posting tanpa guardrail.
+- Multi-tenant SaaS enterprise.
+- Cross-account recommendation engine kompleks.
+- Full-scale data warehouse atau real-time streaming analytics.
+- Automatic recovery yang mem-post ulang ketika hasil publish tidak pasti.
+- Automatic financial reconciliation tanpa source attribution yang tervalidasi.
+- Distributed system skala besar.
+- Penggandaan workflow per account.
+
+---
+
+## 4. Architecture Overview
+
+```text
+                    Shared Automation Engine
+              Product / Content / Publish / Track / Learn
+                                  │
+                     Parameter: account_id + policy version
+                                  │
+ ┌────────────────────────────────┼────────────────────────────────┐
+ │                                │                                │
+ ▼                                ▼                                ▼
+Account A                        Account B                        Account N
+Config + state                   Config + state                   Config + state
+Policy + limits                  Policy + limits                  Policy + limits
+Metrics + history                Metrics + history                Metrics + history
+ │                                │                                │
+ └────────────────────── PostgreSQL ───────────────────────────────┘
+                                  │
+          Product / Offer / Content / Publication / Performance / Learning
+                                  │
+                       Object Storage + External APIs
+```
+
+### Architectural decisions
+
+| Keputusan | Status |
+|---|---|
+| PostgreSQL tetap menjadi durable source of truth. | FINAL |
+| n8n tetap menjadi orchestration layer. | FINAL |
+| Shared workflow menerima account context; tidak ada workflow per account. | FINAL |
+| Account adalah business/data/configuration boundary. | FINAL |
+| Product dan offer dapat dipakai lintas account, tetapi selection, content, publication, dan performance selalu account-scoped. | FINAL |
+| Object storage menyimpan binary asset; PostgreSQL menyimpan metadata dan lifecycle. | FINAL |
+| External integration dianggap unreliable sampai capability-nya diverifikasi. | FINAL |
+| Bentuk implementation domain write boundary—thin API atau database transaction boundary—belum dipilih. | OPEN DECISION |
+
+---
+
+## 5. Multi-Account Architecture
+
+### 5.1 Account sebagai boundary
+
+`Account` adalah representasi satu channel operasional yang memiliki identitas, audience, policy, dan performa sendiri. Contoh: satu akun TikTok, Instagram, YouTube, atau account content lain.
+
+Setiap account memiliki:
+
+- Platform dan external account reference.
+- Niche, audience, geography, language, timezone.
+- Content policy dan disclosure policy.
+- Automation mode dan maturity level.
+- Publishing mode: assisted, API-assisted, atau automated.
+- Rate-limit dan cadence policy.
+- Risk threshold dan approval policy.
+- Account-level performance baseline.
+- Credential reference, tanpa menyimpan secret asli.
+
+Product dan offer dapat bersifat shared, tetapi kelayakan penggunaan offer selalu dievaluasi dalam account context.
+
+### 5.2 Shared engine, bukan duplicated workflows
+
+Semua workflow menggunakan pola berikut:
+
+```text
+Trigger
+  → mengambil work item
+  → memuat account configuration
+  → memuat policy dan state account
+  → menjalankan domain action
+  → menulis business state
+  → membuat event/work item berikutnya
+```
+
+Tidak ada desain seperti:
+
+```text
+Product Research Account A Workflow
+Product Research Account B Workflow
+Product Research Account C Workflow
+```
+
+Yang digunakan adalah satu Product Research Workflow yang menjalankan scope berdasarkan account, niche, market, atau source configuration yang relevan.
+
+### 5.3 Account maturity
+
+| Maturity | Karakteristik | Approval model |
+|---|---|---|
+| `new` | Account baru, sedikit data, policy belum teruji. | Batch review lebih ketat. |
+| `learning` | Sudah memiliki baseline dan template valid. | Sampling + exception review. |
+| `trusted` | Memiliki history, template, policy, dan performance stabil. | Straight-through processing dalam guardrail. |
+| `restricted` | Ada policy issue, performance anomaly, atau platform warning. | Kembali ke approval ketat. |
+| `paused` | Tidak menjalankan automation. | Tidak ada execution baru. |
+
+Account maturity bukan klaim kualitas permanen. Ia dapat turun apabila ada policy violation, conversion collapse, platform issue, atau anomaly penting.
+
+---
+
+## 6. Core Workflow Architecture
+
+### 6.1 Product Research
+
+**Tujuan**  
+Menemukan dan memperbarui product/offer yang mungkin relevan secara global atau untuk account tertentu.
+
+**Account boundary**  
+Research dapat shared lintas account, tetapi result harus menyimpan market, niche, dan account relevance jika diketahui.
+
+**Input**
+
+- Source scope.
+- Niche/market filter.
+- Account context bila research bersifat account-targeted.
+- Source freshness policy.
+- Correlation ID.
+
+**Output**
+
+- Product/offer observation.
+- Product dan offer canonical record yang diperbarui.
+- Eligibility signal.
+- Exception apabila source data ambigu atau tidak lengkap.
+
+**Straight-through policy**
+
+- Source trusted, data lengkap, offer aktif, dan mapping jelas: otomatis.
+- Duplicate product, commission ambigu, policy tidak jelas, atau data stale: exception review.
+
+**Handoff**
+
+`OfferResearchUpdated` → Product Selection.
+
+---
+
+### 6.2 Product Selection
+
+**Tujuan**  
+Memilih offer untuk account tertentu berdasarkan scoring rubric, historical evidence, dan constraint bisnis.
+
+**Account boundary**
+
+Satu offer dapat layak untuk Account A tetapi tidak untuk Account B karena audience, niche, negara, policy, atau performance history berbeda.
+
+**Input**
+
+- Account profile.
+- Offer/product eligible.
+- Score rubric version.
+- Historical learning record.
+- Budget/cadence policy.
+- Existing active content/publishing load.
+
+**Output**
+
+- Selection decision.
+- Decision confidence.
+- Rationale dan evidence references.
+- Content brief request bila selected.
+
+**Approval policy**
+
+- Account `new`: batch selection review.
+- Account `learning`: review hanya score rendah, data stale, atau offer baru.
+- Account `trusted`: automatic selection hanya jika semua guardrail terpenuhi.
+- Offer dengan legal, medical, financial, adult, claim-sensitive, atau policy-sensitive attribute: selalu human review.
+
+**Handoff**
+
+`SelectionApproved` atau `SelectionAutoAccepted` → Content Generation.
+
+---
+
+### 6.3 Content Generation
+
+**Tujuan**  
+Menciptakan content brief dan script version yang menjaga hubungan historis antara business input dan creative output.
+
+**Input**
+
+- Selection decision.
+- Product facts dan offer terms.
+- Account niche/audience snapshot.
+- Need, pain point, desire, awareness state.
+- Angle, hook family, script structure, CTA pattern.
+- Content format dan policy profile.
+
+**Output**
+
+- Content unit.
+- Script/package version.
+- Structured creative feature record.
+- Confidence/risk result.
+- Production request.
+
+**Human involvement**
+
+- Template dan low-risk content dapat maju otomatis jika menggunakan approved pattern.
+- Novel claim, new angle, offer baru, policy exception, atau confidence rendah masuk exception queue.
+- Human tidak perlu menyetujui semua script satu per satu pada account mature.
+
+**Handoff**
+
+`ContentReadyForProduction` → Content Production.
+
+---
+
+### 6.4 Content Production
+
+**Tujuan**  
+Mengubah content package menjadi asset publishable tanpa mengikat arsitektur ke satu cara produksi.
+
+**Production modes**
+
+| Mode | Keterangan | MVP |
+|---|---|---|
+| `human` | Creator membuat atau mengunggah asset. | Didukung |
+| `assisted` | Template, rendering helper, AI-assisted asset, dan human QA. | Prioritas MVP |
+| `automated` | System menghasilkan asset/render tanpa human crafting rutin. | Future scope |
+
+**Stable contract**
+
+Input yang diterima production selalu sama:
+
+- Approved script/content package.
+- Format dan platform constraint.
+- Asset requirement.
+- Brand/policy profile.
+- Required CTA/disclosure.
+- Production mode.
+
+Output yang dihasilkan juga konsisten:
+
+- Asset manifest.
+- Content version.
+- Validation result.
+- Rights/source metadata.
+- Production failure reason jika ada.
+
+**Handoff**
+
+`ContentPublishable` → Publishing.
+
+---
+
+### 6.5 Publishing
+
+**Tujuan**  
+Mencatat intent publish, melakukan assisted atau API publishing, lalu memastikan hasil publikasi dapat ditelusuri.
+
+**Publishing modes**
+
+| Mode | Perilaku |
+|---|---|
+| `assisted` | Sistem menyiapkan package; manusia melakukan post dan memasukkan URL/external ID. |
+| `api_assisted` | Sistem membuat draft atau request publish melalui API, lalu manusia mengonfirmasi bila diperlukan. |
+| `automated` | Sistem post secara otomatis hanya pada account/policy yang trusted dan capability API tervalidasi. |
+
+**MVP**
+
+Assisted publishing adalah default. Ini bukan kelemahan arsitektur; justru mengurangi risiko platform dan account safety sebelum API capability terbukti.
+
+**Safety rule**
+
+Jika external publish outcome tidak jelas, state menjadi `outcome_unknown`. Sistem wajib reconcile menggunakan external post ID, URL, timestamp, atau fingerprint sebelum mencoba publish ulang.
+
+**Handoff**
+
+`PostPublished` → Performance Tracking.
+
+---
+
+### 6.6 Performance Tracking
+
+**Tujuan**  
+Mengumpulkan raw performance dan outcome penjualan dengan mempertahankan source, time window, attribution quality, serta revisi data.
+
+**Input**
+
+- Published post.
+- Account/platform context.
+- Tracking window.
+- Affiliate tracking key atau campaign parameter bila tersedia.
+- Source analytics/affiliate report.
+
+**Output**
+
+- Observed metric records.
+- Completeness state.
+- Derived metric records.
+- Data quality exception.
+
+**Kebijakan penting**
+
+- Null atau unavailable bukan nol.
+- Data yang datang terlambat dibuat sebagai revision baru.
+- Revenue/commission hanya dianggap attributed jika source mendukung hubungan yang cukup jelas.
+- Jika sales hanya dapat diukur pada account/offer level, attribution quality harus ditandai rendah atau medium; jangan dipaksakan menjadi post-level causation.
+
+**Handoff**
+
+`PerformanceWindowReady` → Optimization.
+
+---
+
+### 6.7 Optimization
+
+**Tujuan**  
+Menghasilkan learning, recommendation, dan rule yang memperbaiki selection/content berikutnya tanpa membuat sistem mengambil keputusan bisnis sepenuhnya sendiri.
+
+**MVP behavior**
+
+- Menggunakan rule-based analysis.
+- Menggunakan historical data.
+- Menghasilkan recommendation dengan evidence.
+- Menunggu human review untuk perubahan rule atau policy penting.
+
+**Contoh recommendation**
+
+- Offer tertentu efektif untuk audience tertentu tetapi lemah pada account lain.
+- Hook family A meningkatkan retention, tetapi tidak meningkatkan click.
+- CTA B menghasilkan click tinggi namun conversion rendah.
+- Publish timing tertentu menunjukkan performance lebih baik secara deskriptif.
+- Product category tertentu menghasilkan commission per human hour lebih tinggi.
+
+Recommendation tidak boleh disebut causal rule hanya karena correlation.
+
+**Handoff**
+
+`LearningApproved` → Product Selection atau Content Generation, sesuai scope recommendation.
+
+---
+
+## 7. Historical Sales Learning Layer
+
+### 7.1 Prinsip
+
+Sistem harus menyimpan rantai bukti berikut:
+
+```text
+INPUT
+Product + Offer + Account + Audience + Need + Pain Point + Desire
+                ↓
+CONTENT
+Angle + Hook + Script Structure + CTA + Format + Visual Characteristics
+                ↓
+DISTRIBUTION
+Platform + Account + Publish Timing + Publish Mode
+                ↓
+OBSERVED PERFORMANCE
+Views + Retention + Engagement + Clicks
+                ↓
+SALES OUTCOME
+Conversion + Orders + Revenue + Commission
+                ↓
+LEARNING
+Derived Metrics + Patterns + Hypotheses + Rules + Recommendations
+```
+
+### 7.2 Lima tingkat pengetahuan
+
+| Tingkat | Definisi | Contoh | Boleh mengubah automation? |
+|---|---|---|---|
+| Observed data | Fakta mentah dari source atau human input. | 10.000 views, 120 clicks, commission Rp50.000. | Tidak langsung |
+| Derived metric | Perhitungan reproducible dari observed data. | CTR, commission per 1.000 views, revenue per human hour. | Tidak langsung |
+| Pattern | Hubungan deskriptif yang muncul dalam data. | Hook X sering tampil lebih baik pada Account A. | Tidak otomatis |
+| Hypothesis | Dugaan bisnis yang dapat diuji. | Pain point Y mungkin lebih efektif pada audience baru. | Tidak otomatis |
+| Validated business rule | Rule dengan scope, evidence, owner, version, expiry/review date. | Untuk Account A, gunakan template Z pada offer kategori tertentu. | Ya, dalam guardrail |
+
+### 7.3 Anti-causality rule
+
+Sistem tidak boleh menganggap correlation sebagai causation.
+
+Sebuah pattern baru dapat menjadi validated business rule hanya jika:
+
+1. Memiliki evidence yang cukup dan terdokumentasi.
+2. Scope account, niche, platform, dan waktu jelas.
+3. Ada human reviewer/owner.
+4. Ada version dan review/expiry date.
+5. Tidak bertentangan dengan policy, legal, atau safety constraint.
+6. Bila memungkinkan, didukung eksperimen atau perbandingan cohort yang masuk akal.
+
+### 7.4 Historical feature preservation
+
+Untuk menjaga learning di masa depan, content snapshot minimal harus menyimpan:
+
+- Product dan offer reference.
+- Account, platform, niche, audience, dan market.
+- Customer need, pain point, desire/motivation.
+- Awareness/problem state.
+- Angle dan hook family.
+- Script structure.
+- CTA.
+- Content format.
+- Visual characteristics.
+- Publish timing.
+- Production mode.
+- Human decision dan alasan.
+- Rejection/failure reason.
+- Performance outcome.
+- Attribution quality.
+- Recommendation yang memengaruhi keputusan.
+
+Snapshot wajib disimpan saat keputusan dibuat. Sistem tidak boleh hanya mengambil konfigurasi account terkini ketika menganalisis histori lama.
+
+---
+
+## 8. Human-in-the-Loop Model
+
+### 8.1 Prinsip perubahan
+
+v0.2 tidak meminta approval manusia di setiap langkah. Sebagai gantinya, sistem memakai:
+
+```text
+Rules + Confidence + Risk Tier + Exception Queue + Sampling Review
+```
+
+### 8.2 Decision confidence
+
+Confidence pada MVP bersifat rule-based, bukan model AI. Contoh input confidence:
+
+- Kelengkapan product/offer facts.
+- Freshness data.
+- Kejelasan eligibility.
+- Status policy.
+- Account maturity.
+- Apakah memakai template/rule yang sudah valid.
+- Riwayat keberhasilan pola serupa.
+- Apakah ada anomaly atau exception aktif.
+
+### 8.3 Risk tiers
+
+| Risk tier | Contoh | Tindakan |
+|---|---|---|
+| Low | Template approved, offer active, factual data lengkap, account trusted. | Straight-through processing. |
+| Medium | Angle baru, performance belum cukup, data sebagian stale. | Sampling atau batch review. |
+| High | Claim sensitif, offer baru, account baru, status API ambigu, policy warning. | Approval wajib. |
+| Critical | Legal/policy issue, external publish outcome unknown, account restricted. | Block sampai human resolution. |
+
+### 8.4 Human effort allocation
+
+| Tahap | MVP target effort/video | Scale target effort/video | Catatan |
+|---|---:|---:|---|
+| Research dan selection | 30–60 detik, dibagi batch | 10–20 detik | Bukan review satu per satu jika data normal. |
+| Content generation review | 30–60 detik | 0–15 detik | Template-approved content dapat sampling. |
+| Content production | 2–3 menit | 15–45 detik | Bergantung production mode. |
+| Publishing | 30–60 detik | 15–30 detik | Assisted MVP; API-assisted pada account trusted. |
+| Exception/QA | 15–45 detik rata-rata | 5–15 detik rata-rata | Tinggi hanya bila exception rate tinggi. |
+| Tracking/optimization | 15–30 detik amortized | 5–10 detik amortized | Batch review mingguan. |
+
+Target total MVP: ±5 menit per video.  
+Target scale: ±1–2 menit per video pada account yang mature.
+
+### 8.5 Perubahan model saat account bertambah
+
+| Jumlah account | Pola human review |
+|---:|---|
+| 1 | Review batch selection, template, dan publish assisted. |
+| 3 | Approval dipindahkan dari per-item menjadi per-template/per-policy; exception queue mulai digunakan. |
+| 5 | Sampling review, daily exception triage, account maturity mulai membedakan tingkat automation. |
+| 10 | Review berdasarkan risk tier, anomaly alert, dan account-level guardrail. |
+| 20 | Human berfokus pada exception, rule activation, quality sampling, dan account health; workflow rutin berjalan straight-through pada account trusted. |
+
+---
+
+## 9. MVP Data Model
+
+MVP menggunakan 12 core tables. Table ini cukup untuk operation, history, audit, performance, dan learning tanpa membuat schema terlalu granular.
+
+| # | Table | Tujuan dan field penting | Relationship / constraint / ownership |
+|---:|---|---|---|
+| 1 | `account` | Platform, external account reference, niche, audience profile, locale, timezone, policy profile, automation mode, maturity, status, credential reference. PK: `account_id`. | Unique scoped `(platform, external_account_reference)`. Index status/maturity. Dimiliki Account Configuration domain. |
+| 2 | `product` | Canonical product: name, category, brand, factual attributes, normalized identity, lifecycle state. PK: `product_id`. | Tidak ada global unique pada product name. Product dapat dipakai banyak offer/account. Dimiliki Product domain. |
+| 3 | `offer` | Offer affiliate: product, merchant/program, external offer ID, commission model, link reference, market, validity, eligibility, policy flags. PK: `offer_id`. | Unique `(merchant_or_program, external_offer_id)` bila ID stabil. Index product/state/expiry. Dimiliki Offer domain. |
+| 4 | `research_observation` | Raw observation product/offer dari source: source type, external ID, price, stock, commission, raw reference, observed time, mapping confidence. PK: `observation_id`. | Append-only; link ke product/offer dapat null saat belum dimapping. Index source/external ID/time. Dimiliki Product Research. |
+| 5 | `selection_decision` | Keputusan pemilihan offer per account: score, rubric version, evidence snapshot, confidence, state, reviewer, rejection reason. PK: `selection_id`. | Unique `(account_id, offer_id, selection_cycle_key)`. Index account/state/created time. Dimiliki Product Selection. |
+| 6 | `content_unit` | Satu unit promosi dari selection: account, offer, brief, audience snapshot, need/pain/desire, awareness state, angle, intended format, lifecycle. PK: `content_id`. | Satu selection dapat punya beberapa variant content. Unique `(selection_id, variant_key)`. Dimiliki Content domain. |
+| 7 | `content_version` | Versi immutable script atau content package: stage, version number, script data, hook, CTA, structure, visual characteristics, asset manifest, production mode, approval result. PK: `content_version_id`. | Unique `(content_id, version_number)`. Index content/stage/status. Dimiliki Content Production domain. |
+| 8 | `publication` | Intent dan hasil publish: content version, account, platform, publish time, mode, state, external post ID, URL, attribution key, outcome reason. PK: `publication_id`. | Unique `(account_id, content_version_id, publish_instance_key)`. Index account/state/scheduled time. Dimiliki Publishing domain. |
+| 9 | `performance_observation` | Raw observed metric: publication/offer/account subject, source, metric name, value, unit, window, observed time, revision, attribution quality. PK: `metric_observation_id`. | Unique source/subject/metric/window/revision. Append-only. Dimiliki Performance Tracking. |
+| 10 | `learning_record` | Derived metric, pattern, hypothesis, validated rule, atau recommendation. Field: type, scope, subject references, formula/rule version, evidence references, confidence, status, owner, expiry. PK: `learning_id`. | Index type/status/account scope. Validated rules harus memiliki reviewer dan review date. Dimiliki Optimization. |
+| 11 | `work_item` | Durable queue untuk command, event handoff, human approval, retry, exception, dan reconciliation. Field: type, aggregate reference, account, state, priority, attempts, next action time, idempotency key. PK: `work_item_id`. | Unique `(consumer_or_operation, idempotency_key)`. Index state/next action/account. Dimiliki Operational Control domain. |
+| 12 | `activity_log` | Append-only audit: state transition, human decision, automation action, integration attempt, effort duration, reason code, correlation/causation ID. PK: `activity_id`. | Index aggregate reference, account, correlation ID, occurred time. Dimiliki Governance domain. |
+
+### Data-model simplifications from v0.1
+
+| v0.1 entity | v0.2 decision |
+|---|---|
+| `selection_batch` | Digabung ke `selection_cycle_key` dan correlation grouping pada `selection_decision`. |
+| `content_opportunity` + `content_item` | Digabung menjadi `content_unit`. |
+| `script_version` + `content_version` + sebagian `creative_asset` metadata | Digabung menjadi `content_version` yang immutable dan staged. Binary tetap di object storage. |
+| `production_task` | Ditunda; pada MVP dikelola melalui `work_item` type `production`. |
+| `publication_request` + `published_post` | Digabung menjadi `publication` dengan lifecycle intent-to-outcome. |
+| `tracking_window` | Direpresentasikan oleh metric window di `performance_observation` dan work item scheduler. |
+| `performance_rollup` | Disimpan sebagai `learning_record` type `derived_metric` pada MVP. |
+| `optimization_cycle` + `optimization_recommendation` + `selection_feedback` | Digabung menjadi `learning_record` dengan type dan status eksplisit. |
+| `approval_request`, `business_event_outbox`, `integration_attempt` | Digabung secara operasional ke `work_item` dan diaudit di `activity_log`. |
+
+### Deferred tables
+
+Table berikut belum perlu pada MVP, tetapi dapat ditambahkan tanpa mengubah boundary inti:
+
+- Dedicated `creative_asset` table bila asset reuse dan rights management menjadi kompleks.
+- Dedicated `experiment` table bila A/B testing formal mulai dilakukan.
+- Dedicated `metric_rollup` table bila analytical query sudah berat.
+- Dedicated `audience_segment`, `taxonomy`, atau `knowledge_base` bila classification menjadi lebih kompleks.
+- Dedicated `integration_source` table bila jumlah provider bertambah.
+
+---
+
+## 10. Entity Relationships
+
+```text
+Product
+  └── Offer
+        ├── Research Observation
+        └── Selection Decision ── Account
+                └── Content Unit
+                      └── Content Version
+                            └── Publication ── Account
+                                  └── Performance Observation
+                                        └── Learning Record
+                                              └── future Selection Decision
+
+Work Item
+  └── dapat menunjuk ke entity mana pun untuk command,
+      approval, retry, exception, atau reconciliation
+
+Activity Log
+  └── mencatat perubahan dan keputusan pada seluruh entity
+```
+
+### Ownership rules
+
+- `Product` dan `Offer` adalah shared catalog data.
+- `SelectionDecision`, `ContentUnit`, `ContentVersion`, dan `Publication` selalu account-scoped.
+- `PerformanceObservation` selalu menyimpan account scope walaupun dapat diturunkan dari publication.
+- `LearningRecord` harus menyimpan scope eksplisit: global, account, platform, niche, offer, product category, atau content pattern.
+- `WorkItem` tidak memiliki business truth; ia menggerakkan proses.
+- `ActivityLog` tidak mengubah state; ia menjadi bukti perubahan state.
+
+---
+
+## 11. State dan Lifecycle
+
+### 11.1 Account
+
+```text
+onboarding → active → paused → retired
+                 │
+                 ├── restricted
+                 └── degraded
+```
+
+### 11.2 Product dan Offer
+
+```text
+Product:
+discovered → enriched → eligible → retired
+                    └── ineligible
+
+Offer:
+discovered → validation_pending → active → paused → expired
+                                      ├── rejected
+                                      └── unknown
+```
+
+### 11.3 Selection
+
+```text
+candidate → evaluated → selected → consumed
+                  ├── rejected
+                  ├── expired
+                  └── blocked
+```
+
+### 11.4 Content
+
+```text
+planned → brief_ready → script_ready → in_production
+        → publishable → published → evaluated → completed
+
+script_ready / in_production / publishable
+  → needs_revision
+  → blocked
+  → cancelled
+```
+
+### 11.5 Publication
+
+```text
+planned → ready_to_publish → publishing → published → tracking
+
+ready_to_publish → awaiting_human_action
+publishing → failed_retryable
+publishing → failed_terminal
+publishing → outcome_unknown
+published → removed_or_unavailable
+```
+
+### 11.6 Work item
+
+```text
+pending → leased → completed
+   │         │
+   │         ├── retry_scheduled
+   │         ├── awaiting_human
+   │         └── exception
+   └── cancelled
+```
+
+### State transition rules
+
+1. Semua transition memakai expected current state.
+2. Setiap transition menyimpan actor, timestamp, reason code, dan correlation ID.
+3. Version approved tidak di-overwrite; revisi membuat version baru.
+4. Business state tidak dibaca dari n8n execution history.
+5. Side effect eksternal dibuat melalui work item yang durable.
+6. Event/work item berikutnya dibuat atomically bersama transition bisnis.
+7. State `outcome_unknown` tidak dapat langsung menuju retry publish tanpa reconciliation.
+
+---
+
+## 12. Inter-Workflow Contracts
+
+Setiap handoff menggunakan contract versioned dengan field minimum:
+
+| Field | Fungsi |
+|---|---|
+| `event_id` | Identifier event/work item. |
+| `event_type` | Nama contract bisnis. |
+| `schema_version` | Versi payload. |
+| `account_id` | Boundary operasional utama. |
+| `aggregate_type` / `aggregate_id` | Entity yang menjadi subject. |
+| `correlation_id` | Menghubungkan perjalanan end-to-end. |
+| `causation_id` | Event/command penyebab langsung. |
+| `idempotency_key` | Deduplikasi consumer dan side effect. |
+| `policy_version` | Menunjukkan rule/policy yang berlaku. |
+| `context_snapshot_reference` | Reference ke input historis yang digunakan. |
+| `occurred_at` | Waktu business event. |
+
+| Producer | Contract | Consumer |
+|---|---|---|
+| Product Research | `OfferResearchUpdated` | Product Selection |
+| Product Selection | `SelectionAccepted` | Content Generation |
+| Content Generation | `ContentReadyForProduction` | Content Production |
+| Content Production | `ContentPublishable` | Publishing |
+| Publishing | `PostPublished` | Performance Tracking |
+| Performance Tracking | `PerformanceWindowReady` | Optimization |
+| Optimization | `LearningApproved` | Product Selection / Content Generation |
+
+Payload event harus ringkas. Consumer membaca canonical entity dari PostgreSQL, bukan memperlakukan payload event sebagai source of truth lengkap.
+
+---
+
+## 13. Idempotency, Retry, dan Failure Handling
+
+### 13.1 Idempotency
+
+| Area | Idempotency scope |
+|---|---|
+| Research | Source + scope + time window + request key. |
+| Product/offer observation | Source + external ID + observation fingerprint/time. |
+| Selection | Account + offer + selection cycle. |
+| Content generation | Content unit + template version + generation purpose. |
+| Production | Content version + production attempt + asset checksum. |
+| Publishing | Account + content version + publish instance key. |
+| External publish | Platform idempotency token bila tersedia; jika tidak, reconciliation fingerprint. |
+| Metrics | Source + subject + metric + measurement window + revision. |
+| Learning | Scope + rule/formula version + evidence cutoff. |
+| Event consumption | Consumer + event ID atau consumer idempotency key. |
+
+### 13.2 Retry policy
+
+| Error class | Contoh | Tindakan |
+|---|---|---|
+| Retryable | Timeout, network failure, 429, 5xx. | Exponential backoff, jitter, retry cap. |
+| Reconcile-first | Publish timeout atau webhook duplicate. | Cari outcome eksternal sebelum mengulang side effect. |
+| Terminal | Credential invalid, invalid request, permission denied. | Stop retry; buat exception. |
+| Business-blocked | Approval, facts, asset, atau policy belum tersedia. | Menunggu human/input tanpa retry otomatis. |
+| Partial | Sebagian source atau metric berhasil. | Simpan hasil valid; jadwalkan scope tersisa. |
+
+### 13.3 Failure boundaries
+
+- Rate limit dan circuit breaker harus account-scoped bila integration menggunakan credential/account-specific quota.
+- Failure Account A tidak boleh menghentikan processing Account B.
+- Work item yang melewati retry cap berpindah ke exception queue.
+- Exception harus memiliki owner, reason code, next action, dan age.
+- Tidak ada auto-retry publish dari `outcome_unknown`.
+
+---
+
+## 14. Observability dan Audit
+
+### Audit minimum
+
+`activity_log` wajib mencatat:
+
+- State transition.
+- Human decision dan alasan.
+- Automation decision, policy version, dan confidence.
+- Input/output reference untuk selection dan content generation.
+- Publishing intent serta hasil reconciliation.
+- External integration attempt dan error class.
+- Human active effort duration.
+- Rejection/failure reason.
+- Correlation dan causation ID.
+
+### Observability minimum
+
+| Area | Sinyal |
+|---|---|
+| Workflow health | Queue backlog, throughput, failure rate, execution duration. |
+| Account health | Restricted/degraded state, exception volume, approval latency, posting cadence. |
+| Publishing safety | Outcome unknown, duplicate prevention, terminal failures. |
+| Data quality | Stale offer, missing product fact, unavailable revenue data, attribution quality. |
+| Human efficiency | Active minutes/video, exception rate, approval rate, rework rate. |
+| Business outcome | Commission/hour, revenue/hour, conversion, orders, and revenue trend. |
+| Learning quality | Number of patterns, hypotheses, validated rules, and rule expiry/review status. |
+
+---
+
+## 15. Security
+
+- Credential, OAuth token, API key, dan affiliate secret tidak disimpan di core business tables atau activity log.
+- `account` menyimpan credential reference, bukan secret.
+- Credential publishing dan analytics dipisahkan per account dan least privilege.
+- Access ke data account dibatasi secara account-scoped.
+- Account data dapat memakai row-level access control jika operator/team bertambah.
+- Logging wajib redact token, authorization header, signed URL, dan sensitive affiliate parameter.
+- Object storage asset harus memiliki access policy sesuai account/content ownership.
+- Policy dan approval history harus immutable secara audit.
+
+| Keputusan | Status |
+|---|---|
+| Account-scoped credential reference | FINAL |
+| Secret manager/tool konkret | OPEN DECISION |
+| Row-level database enforcement pada MVP solo-builder | ASSUMPTION; dapat ditunda |
+| Audit logging dan redaction | FINAL |
+
+---
+
+## 16. MVP Definition
+
+### MVP capability
+
+MVP yang benar-benar berguna harus mencakup:
+
+1. Satu shared automation engine.
+2. Satu sampai tiga account awal dengan konfigurasi berbeda.
+3. Satu affiliate program/merchant utama.
+4. Satu primary platform/channel.
+5. Product Research dari manual import dan/atau satu source tervalidasi.
+6. Product Selection dengan rubric deterministic dan batch approval.
+7. Content Generation berbasis template dan structured creative features.
+8. Assisted Content Production yang dapat menerima human-uploaded asset.
+9. Assisted Publishing dengan manual confirmation URL/external post ID.
+10. Performance Tracking dari satu analytics source atau import manual terstruktur.
+11. Historical Sales Learning Layer dasar.
+12. Rule-based Optimization dengan human-reviewed recommendation.
+13. Tracking human active effort untuk mengukur revenue per human hour.
+
+### MVP automation policy
+
+| Aktivitas | MVP behavior |
+|---|---|
+| Research refresh | Automated bila source tersedia. |
+| Eligibility pre-check | Automated rule-based. |
+| Selection scoring | Automated, review per batch/exception. |
+| Script generation | Automated/assisted melalui template. |
+| Script review | Sampling atau exception, bukan selalu per video. |
+| Production | Human-assisted. |
+| Publishing | Assisted manual. |
+| Metric collection | Automated jika source tersedia; manual import bila belum. |
+| Optimization | Automated calculation, human-reviewed recommendation. |
+
+---
+
+## 17. Scale Path: 1 → 3 → 5 → 10 → 20 Accounts
+
+| Scale | Architecture behavior | Human operating model | Guardrail |
+|---:|---|---|---|
+| 1 account | Shared engine dengan satu account configuration. | Manual assisted publishing; batch review. | Validate product, content template, and attribution. |
+| 3 accounts | Parameterized queue per account; shared catalog product/offer. | Review per account batch; compare account performance. | Account-specific policy and rate limit. |
+| 5 accounts | Account maturity state aktif; template reuse dengan account adaptation. | Sampling review dan daily exception triage. | New/restricted account tetap high-control. |
+| 10 accounts | Worker concurrency dan work item prioritization per account. | Human fokus exception, QA sample, dan optimization review. | Circuit breaker, cadence quota, data-quality alerts. |
+| 20 accounts | Same workflow graph; lebih banyak queue partitions dan observability. | Straight-through pada trusted account; reviewer menangani risk queue. | Account isolation, credential rotation, performance anomaly detection. |
+
+### Yang tidak berubah pada scale
+
+- Tidak ada workflow baru per account.
+- Entity canonical tetap sama.
+- `account_id` selalu dibawa di work item dan event.
+- Product/offer tetap reusable.
+- Audit, idempotency, state transition, dan correlation ID tetap sama.
+- Publishing automation hanya naik pada account yang telah memenuhi guardrail.
+
+---
+
+## 18. KPI dan Measurement
+
+### KPI utama
+
+| KPI | Formula | Catatan |
+|---|---|---|
+| Revenue per Human Hour | Attributed gross revenue ÷ active human hours | Hanya valid jika revenue source tersedia. |
+| Commission per Human Hour | Confirmed affiliate commission ÷ active human hours | KPI operating yang lebih dekat dengan hasil affiliate aktual. |
+
+Revenue dan commission tidak boleh dicatat sebagai nol bila source belum menyediakan data. Statusnya harus `unknown` atau `unavailable`.
+
+### KPI content efficiency
+
+- Active human minutes per published video.
+- Rework rate per content unit.
+- Exception rate.
+- Approval rate versus rejection rate.
+- Publish success rate.
+- Time from selection to published post.
+- Template reuse rate.
+
+### KPI conversion dan sales
+
+- Click-through rate.
+- Click-to-conversion rate.
+- Order rate.
+- Revenue per 1.000 impressions.
+- Commission per 1.000 impressions.
+- Commission per published content.
+- Commission per offer.
+- Commission per account.
+- Commission per niche/angle/hook/CTA family.
+
+### KPI account performance
+
+- Account-level views, retention, engagement, click, conversion, revenue, dan commission.
+- Account health score.
+- Exception volume.
+- Content cadence adherence.
+- Policy/restriction incidents.
+- Attribution completeness.
+
+### KPI experimentation
+
+- Hypothesis count.
+- Recommendation acceptance/rejection rate.
+- Validated rule count.
+- Rule expiry/review compliance.
+- Result comparison against baseline.
+- Negative-result capture rate.
+
+Eksperimen tidak dinilai hanya dari views. Outcome harus mempertimbangkan business objective dan human effort.
+
+---
+
+## 19. Open Decisions
+
+| Decision | Status | Dampak |
+|---|---|---|
+| Affiliate network/merchant pertama | OPEN DECISION | Menentukan availability offer, commission data, dan attribution. |
+| Platform utama per account | OPEN DECISION | Menentukan asset format, publishing mode, dan analytics. |
+| Niche, audience, dan market pertama | OPEN DECISION | Menentukan rubric selection dan content strategy. |
+| Definisi attribution quality | OPEN DECISION | Menentukan apakah revenue dapat dikaitkan ke post, offer, atau account saja. |
+| Production method MVP | BLOCKER untuk target ±5 menit/video | Harus memilih template-assisted, creator asset library, atau metode lain yang realistis. |
+| Disclosure/claim policy | BLOCKER untuk publishing | Diperlukan sebelum content dapat dipublish secara konsisten. |
+| Rubric dan confidence threshold | OPEN DECISION | Menentukan straight-through versus review. |
+| Tool approval surface | OPEN DECISION | Menentukan operasional review/exception. |
+| Object storage dan secret manager | OPEN DECISION | Menentukan operational boundary dan cost. |
+| Kriteria account `trusted` | OPEN DECISION | Menentukan kapan automation dapat dinaikkan. |
+
+---
+
+## 20. Implementation Order
+
+1. Finalisasi niche, affiliate program, platform utama, disclosure policy, dan definisi attribution quality.
+2. Tetapkan operational policy untuk account maturity, risk tier, confidence threshold, dan human-effort measurement.
+3. Implementasikan core identity dan account configuration boundary.
+4. Implementasikan Product, Offer, dan Research Observation dengan historical snapshot.
+5. Implementasikan work item, activity log, correlation ID, idempotency key, dan state-transition policy.
+6. Implementasikan Product Selection per account dengan rubric version dan exception review.
+7. Implementasikan Content Unit serta Content Version dengan structured creative features.
+8. Implementasikan production-mode contract untuk human dan assisted production.
+9. Implementasikan Publication dengan assisted publishing, manual confirmation, dan outcome reconciliation state.
+10. Implementasikan Performance Observation serta attribution-quality handling.
+11. Implementasikan Learning Record untuk derived metrics, patterns, hypotheses, recommendations, dan validated rules.
+12. Implementasikan dashboard operasional minimum: queue, exceptions, account health, and revenue per human hour.
+13. Uji MVP pada satu account sampai baseline operational data terbentuk.
+14. Tambahkan account kedua dan ketiga melalui configuration, bukan workflow baru.
+15. Evaluasi API-assisted publishing hanya setelah policy, reconciliation, dan platform capability tervalidasi.
+16. Tingkatkan straight-through automation bertahap berdasarkan account maturity dan validated rules.
+
+---
+
+## Ringkasan Arsitektur Final
+
+Affiliate Automation System v0.2 adalah shared, account-aware automation system dengan PostgreSQL sebagai source of truth dan n8n sebagai orchestration layer.
+
+Perubahan inti dari v0.1 adalah:
+
+- Account menjadi boundary utama tanpa menduplikasi workflow.
+- Data model MVP diperkecil menjadi 12 core tables.
+- Human review berpindah dari approval per langkah menjadi exception-driven control.
+- Historical Sales Learning Layer menyimpan hubungan antara business input, creative attributes, distribution, performance, dan sales outcome.
+- Content Production dan Publishing mendukung evolusi human → assisted → automated.
+- Optimization tetap rule-based, historical-data-driven, dan human-reviewed.
+- Sistem diukur terutama dengan revenue per human hour, bukan volume konten atau biaya API.
+
+Desain ini menjaga kesederhanaan untuk solo builder, tetapi memiliki jalur scale yang jelas hingga 20 account tanpa redesign fundamental.
