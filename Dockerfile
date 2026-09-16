@@ -18,6 +18,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 
 COPY --from=build /app/dist ./dist
+COPY database ./database
 
 EXPOSE 3000
 CMD ["npm", "run", "start"]

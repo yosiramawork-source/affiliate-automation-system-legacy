@@ -5,11 +5,24 @@ import { safeErrorMetadata } from "../../observability/safe-error.js";
 
 export interface DatabaseConnection {
   close(): Promise<void>;
+  migrations: MigrationDatabase;
   verify(): Promise<void>;
 }
 
+export interface MigrationQueryResult {
+  rows: Array<Record<string, unknown>>;
+}
+
+export interface MigrationQueryExecutor {
+  query(statement: string, values?: unknown[]): Promise<MigrationQueryResult>;
+}
+
+export interface MigrationDatabase extends MigrationQueryExecutor {
+  withTransaction<T>(operation: (executor: MigrationQueryExecutor) => Promise<T>): Promise<T>;
+}
+
 interface DatabaseClient {
-  query(statement: string): Promise<unknown>;
+  query(statement: string, values?: unknown[]): Promise<MigrationQueryResult>;
   release(): void;
 }
 
@@ -17,6 +30,7 @@ interface DatabasePool {
   connect(): Promise<DatabaseClient>;
   end(): Promise<void>;
   on(event: "error", listener: (error: Error) => void): unknown;
+  query(statement: string, values?: unknown[]): Promise<MigrationQueryResult>;
 }
 
 export interface RuntimeLogger {
@@ -41,15 +55,56 @@ export function createPostgresDatabase(
   });
   let closed = false;
 
+  function assertOpen(): void {
+    if (closed) {
+      throw new Error("Cannot use a closed database connection.");
+    }
+  }
+
   pool.on("error", (error) => {
     logger.error(safeErrorMetadata(error), "PostgreSQL pool emitted an unexpected error.");
   });
 
-  return {
-    async verify(): Promise<void> {
-      if (closed) {
-        throw new Error("Cannot verify a closed database connection.");
+  const migrations: MigrationDatabase = {
+    async query(statement: string, values?: unknown[]): Promise<MigrationQueryResult> {
+      assertOpen();
+      return pool.query(statement, values);
+    },
+
+    async withTransaction<T>(
+      operation: (executor: MigrationQueryExecutor) => Promise<T>
+    ): Promise<T> {
+      assertOpen();
+      const client = await pool.connect();
+
+      try {
+        await client.query("BEGIN");
+        const result = await operation({
+          query: (statement, values) => client.query(statement, values)
+        });
+        await client.query("COMMIT");
+        return result;
+      } catch (error) {
+        try {
+          await client.query("ROLLBACK");
+        } catch (rollbackError) {
+          logger.error(
+            safeErrorMetadata(rollbackError),
+            "PostgreSQL transaction rollback failed."
+          );
+        }
+        throw error;
+      } finally {
+        client.release();
       }
+    }
+  };
+
+  return {
+    migrations,
+
+    async verify(): Promise<void> {
+      assertOpen();
 
       const client = await pool.connect();
       try {

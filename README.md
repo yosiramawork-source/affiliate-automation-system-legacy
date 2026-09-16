@@ -1,9 +1,9 @@
 # Affiliate Automation System
 
-This repository currently contains F1 (Repository and Delivery Baseline) and F2
-(Runtime and Security Foundation). It provides a TypeScript/Node.js project, Fastify
-runtime bootstrap, a PostgreSQL connection lifecycle boundary, build/test tooling,
-Docker delivery configuration, and GitHub Actions CI.
+This repository currently contains F1 (Repository and Delivery Baseline), F2 (Runtime
+and Security Foundation), and F3 (Database Foundation). It provides a TypeScript/Node.js
+project, Fastify runtime bootstrap, PostgreSQL connection and migration boundaries,
+build/test tooling, Docker delivery configuration, and GitHub Actions CI.
 
 It deliberately does not contain domain routes, SQL migrations, n8n workflows, business
 integrations, or real credentials.
@@ -20,6 +20,7 @@ integrations, or real credentials.
 Copy-Item .env.example .env
 npm ci
 docker compose up postgres
+npm run db:migrate
 npm run dev
 ```
 
@@ -70,8 +71,26 @@ must never be committed.
 - Runtime logs redact common authorization, token, password, and database URL fields.
 - Expected application errors have explicit status/code; unexpected errors return a
   generic `internal_error` response without stack traces or internal messages.
-- The PostgreSQL pool is owned by one infrastructure module and exposes only verify/
-  close lifecycle methods at this stage; no business query or transaction is present.
+- The PostgreSQL pool is owned by one infrastructure module. Application runtime uses
+  only verify/close; the migration runner has a separate migration-only transaction path.
+
+## Database migrations
+
+Run migrations explicitly; the application startup path never runs them automatically:
+
+```powershell
+npm run db:migrate
+```
+
+The command validates runtime configuration, verifies PostgreSQL connectivity, then
+loads SQL files from `database/migrations/`. Files must use the deterministic format
+`NNNN_descriptive_name.sql`. Each migration executes in its own transaction and is
+recorded in the non-domain `schema_migrations` metadata table with a SHA-256 checksum.
+An already-recorded migration is skipped; edited historical SQL fails integrity checks.
+
+F3 intentionally contains no domain migration file. The `database/migrations/`
+directory is ready for later approved schema work. For a compiled production artifact,
+use `npm run db:migrate:production`; the Docker image includes this directory.
 
 ## Available commands
 
@@ -79,6 +98,8 @@ must never be committed.
 | --- | --- |
 | `npm run dev` | Run the TypeScript development process with file watching. |
 | `npm run build` | Compile `src/` into `dist/`. |
+| `npm run db:migrate` | Explicitly apply local SQL migrations. Requires PostgreSQL. |
+| `npm run db:migrate:production` | Apply migrations from compiled `dist/`. Requires PostgreSQL. |
 | `npm test` | Run the Vitest suite once. |
 | `npm run typecheck` | Type-check without writing build output. |
 | `npm run check` | Type-check and run tests. |

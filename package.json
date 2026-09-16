@@ -12,6 +12,8 @@
     "dev": "node --env-file-if-exists=.env --import tsx --watch src/main.ts",
     "build": "tsc --project tsconfig.json",
     "start": "node --env-file-if-exists=.env dist/main.js",
+    "db:migrate": "node --env-file-if-exists=.env --import tsx src/infrastructure/database/migrate.ts",
+    "db:migrate:production": "node --env-file-if-exists=.env dist/infrastructure/database/migrate.js",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit --project tsconfig.json",
