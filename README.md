@@ -1,12 +1,13 @@
 # Affiliate Automation System
 
 This repository currently contains F1 (Repository and Delivery Baseline), F2 (Runtime
-and Security Foundation), and F3 (Database Foundation). It provides a TypeScript/Node.js
-project, Fastify runtime bootstrap, PostgreSQL connection and migration boundaries,
-build/test tooling, Docker delivery configuration, and GitHub Actions CI.
+and Security Foundation), F3 (Database Foundation), and F4 (Domain Data Foundation).
+It provides a TypeScript/Node.js project, Fastify runtime bootstrap, PostgreSQL
+connection and migration boundaries, the v0.2 core data schema, build/test tooling,
+Docker delivery configuration, and GitHub Actions CI.
 
-It deliberately does not contain domain routes, SQL migrations, n8n workflows, business
-integrations, or real credentials.
+It deliberately does not contain domain routes, repositories, workers, n8n workflows,
+business integrations, seed data, or real credentials.
 
 ## Prerequisites
 
@@ -46,9 +47,9 @@ npm run check
 docker compose up --build
 ```
 
-Compose starts the application and a local PostgreSQL 17 container, with no schema or
-migrations. It uses a named local volume, `postgres-data`. n8n remains deferred: F2
-creates no workflow and does not need an orchestrator service yet.
+Compose starts the application and a local PostgreSQL 17 container. It uses a named
+local volume; schema changes are only applied by the explicit db:migrate command. n8n
+remains deferred and does not need an orchestrator service yet.
 
 ## Environment convention
 
@@ -88,9 +89,25 @@ loads SQL files from `database/migrations/`. Files must use the deterministic fo
 recorded in the non-domain `schema_migrations` metadata table with a SHA-256 checksum.
 An already-recorded migration is skipped; edited historical SQL fails integrity checks.
 
-F3 intentionally contains no domain migration file. The `database/migrations/`
-directory is ready for later approved schema work. For a compiled production artifact,
-use `npm run db:migrate:production`; the Docker image includes this directory.
+F4 adds 0001_create_domain_data_foundation.sql, which creates the 12 core tables from
+Master Design v0.2 plus indexes and database-enforceable ownership constraints. It
+contains no seed data, no application data access layer, and no workflow logic. For a
+compiled production artifact, use npm run db:migrate:production; the Docker image
+includes this directory.
+
+## F4 domain data foundation
+
+The schema keeps product and offer as shared catalog data. Account-scoped entities carry
+account_id, and composite foreign keys preserve ownership through selection, content,
+publication, and performance records. Historical observations and activity logs are
+stored as records rather than mutable rollups; content versions are uniquely versioned
+per content unit.
+
+Database constraints cover structural ownership, referential integrity, required fields,
+documented state values, idempotency keys, time windows, numeric bounds, and the minimum
+reviewer/evidence requirement for a validated learning rule. State transition
+authorization, optimistic-update behavior, append-only write policy, and business
+decision rules remain application/domain responsibilities for later stages.
 
 ## Available commands
 
