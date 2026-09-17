@@ -15,8 +15,8 @@ function createRequestId(value: string | string[] | undefined): string {
 }
 
 /**
- * Creates the infrastructure-level HTTP application.
- * Domain routes and business database access deliberately start in later Foundation stages.
+ * Creates the infrastructure-level HTTP application. Command routes are registered by the
+ * composition root so this module remains independent of application/database concerns.
  */
 export function buildApp(config: RuntimeConfig): FastifyInstance {
   const app = Fastify({

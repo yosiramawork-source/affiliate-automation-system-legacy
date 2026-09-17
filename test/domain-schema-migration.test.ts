@@ -15,7 +15,7 @@ describe("F4 domain schema migration", () => {
   it("is discovered deterministically by the F3 migration runner", async () => {
     const migrations = await loadMigrations(migrationDirectory);
 
-    expect(migrations).toHaveLength(1);
+    expect(migrations.map((migration) => migration.version)).toEqual(["0001", "0002"]);
     expect(migrations[0]).toMatchObject({
       version: "0001",
       name: "create_domain_data_foundation"

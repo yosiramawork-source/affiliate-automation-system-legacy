@@ -1,13 +1,15 @@
 # Affiliate Automation System
 
 This repository currently contains F1 (Repository and Delivery Baseline), F2 (Runtime
-and Security Foundation), F3 (Database Foundation), and F4 (Domain Data Foundation).
-It provides a TypeScript/Node.js project, Fastify runtime bootstrap, PostgreSQL
-connection and migration boundaries, the v0.2 core data schema, build/test tooling,
-Docker delivery configuration, and GitHub Actions CI.
+and Security Foundation), F3 (Database Foundation), F4 (Domain Data Foundation), and
+F5-F8 (application boundary through vertical-slice foundation). It provides a
+TypeScript/Node.js project, Fastify runtime bootstrap, PostgreSQL connection and
+migration boundaries, the v0.2 core data schema, transaction-safe domain commands,
+durable work items, versioned workflow contracts, build/test tooling, Docker delivery
+configuration, and GitHub Actions CI.
 
-It deliberately does not contain domain routes, repositories, workers, n8n workflows,
-business integrations, seed data, or real credentials.
+It deliberately does not contain repositories, workers, n8n workflows, external
+business integrations, seed data, authentication, authorization, or real credentials.
 
 ## Prerequisites
 
@@ -108,6 +110,34 @@ documented state values, idempotency keys, time windows, numeric bounds, and the
 reviewer/evidence requirement for a validated learning rule. State transition
 authorization, optimistic-update behavior, append-only write policy, and business
 decision rules remain application/domain responsibilities for later stages.
+
+## F5-F8 application and workflow foundation
+
+F5 establishes transaction-safe internal commands as the only implemented application
+write boundary. Commands validate context, retain account scope, use expected
+state/version for stateful publication and work-item changes, record activity, and
+reserve idempotency keys atomically in PostgreSQL. The only HTTP routes are narrow
+internal command surfaces for a publication transition and workflow-handoff
+acknowledgement; they do not expose SQL or general CRUD access.
+
+F6 uses work_item for durable command receipts, workflow handoffs, retries, exceptions,
+and reconciliation. A retryable or partial failure needs a next action time.
+Reconcile-first and outcome-unknown failures create a durable reconciliation work item
+and do not retry an external effect blindly.
+
+F7 defines a versioned handoff contract containing event, account, aggregate,
+correlation, causation, idempotency, policy, context snapshot, and occurrence fields.
+It is persisted as a work item before any orchestrator receives it. n8n remains an
+unimplemented adapter behind this contract and is never a source of business state.
+
+F8 provides a deterministic vertical-slice orchestration for one account, product,
+offer, selection, content unit, content version, publication lifecycle, and performance
+observation. The automated test uses an in-memory database adapter solely as a
+deterministic integration boundary; it is not a production persistence adapter.
+
+Migration 0002_add_work_item_state_version.sql adds the optimistic concurrency column
+used by durable operational transitions. Apply migrations explicitly before running a
+deployment that uses F5-F8.
 
 ## Available commands
 

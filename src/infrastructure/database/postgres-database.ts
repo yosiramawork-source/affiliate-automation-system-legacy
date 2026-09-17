@@ -5,6 +5,7 @@ import { safeErrorMetadata } from "../../observability/safe-error.js";
 
 export interface DatabaseConnection {
   close(): Promise<void>;
+  commands: CommandDatabase;
   migrations: MigrationDatabase;
   verify(): Promise<void>;
 }
@@ -20,6 +21,8 @@ export interface MigrationQueryExecutor {
 export interface MigrationDatabase extends MigrationQueryExecutor {
   withTransaction<T>(operation: (executor: MigrationQueryExecutor) => Promise<T>): Promise<T>;
 }
+
+export interface CommandDatabase extends MigrationDatabase {}
 
 interface DatabaseClient {
   query(statement: string, values?: unknown[]): Promise<MigrationQueryResult>;
@@ -65,7 +68,7 @@ export function createPostgresDatabase(
     logger.error(safeErrorMetadata(error), "PostgreSQL pool emitted an unexpected error.");
   });
 
-  const migrations: MigrationDatabase = {
+  const transactionDatabase: MigrationDatabase = {
     async query(statement: string, values?: unknown[]): Promise<MigrationQueryResult> {
       assertOpen();
       return pool.query(statement, values);
@@ -101,7 +104,8 @@ export function createPostgresDatabase(
   };
 
   return {
-    migrations,
+    commands: transactionDatabase,
+    migrations: transactionDatabase,
 
     async verify(): Promise<void> {
       assertOpen();

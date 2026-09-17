@@ -1,6 +1,8 @@
 import { buildApp } from "./app.js";
+import { createApplicationCommands } from "./application/application-commands.js";
 import { loadApplicationConfig } from "./config/runtime.js";
 import { createPostgresDatabase } from "./infrastructure/database/postgres-database.js";
+import { registerApplicationCommandRoutes } from "./interfaces/http/application-command-routes.js";
 import { safeErrorMetadata } from "./observability/safe-error.js";
 import { createApplicationLifecycle } from "./runtime/application-lifecycle.js";
 
@@ -8,6 +10,8 @@ async function main(): Promise<void> {
   const config = loadApplicationConfig();
   const app = buildApp(config.runtime);
   const database = createPostgresDatabase(config.database, app.log);
+  const commands = createApplicationCommands(database.commands);
+  registerApplicationCommandRoutes(app, commands);
   const lifecycle = createApplicationLifecycle(app, database, config.runtime);
   let shutdownInProgress = false;
 
