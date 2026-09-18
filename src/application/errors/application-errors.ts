@@ -1,6 +1,7 @@
 import { ApplicationError } from "./application-error.js";
 
 type ApplicationErrorCode =
+  | "unauthorized"
   | "validation_error"
   | "not_found"
   | "ownership_error"
@@ -14,6 +15,7 @@ type ApplicationErrorCode =
   | "internal_error";
 
 const statusByCode: Record<ApplicationErrorCode, number> = {
+  unauthorized: 401,
   validation_error: 400,
   not_found: 404,
   ownership_error: 403,

@@ -44,11 +44,16 @@ export async function ensureActiveAccount(
 
 export async function ensureScopedOwnership(
   transaction: ApplicationTransaction,
-  table: "publication" | "work_item",
+  table: "publication" | "selection_decision" | "work_item",
   recordId: string,
   accountId: string
 ): Promise<{ state: string; stateVersion: number }> {
-  const identifierColumn = table === "publication" ? "publication_id" : "work_item_id";
+  const identifierColumn =
+    table === "publication"
+      ? "publication_id"
+      : table === "selection_decision"
+        ? "selection_id"
+        : "work_item_id";
   const result = await transaction.query(
     "SELECT account_id::text AS account_id, state, state_version::text AS state_version " +
       "FROM " +

@@ -6,6 +6,18 @@ import { applicationError } from "../errors/application-errors.js";
 import { ensureScopedOwnership } from "../ownership/account-scope.js";
 import { createDurableWorkItem } from "./durable-work-item.js";
 
+export interface WorkItemRetryPolicy {
+  maxAttempts: number;
+  retryBaseDelaySeconds: number;
+  retryMaxDelaySeconds: number;
+}
+
+export const defaultWorkItemRetryPolicy: WorkItemRetryPolicy = {
+  maxAttempts: 5,
+  retryBaseDelaySeconds: 30,
+  retryMaxDelaySeconds: 3600
+};
+
 export type FailureClass =
   | "retryable"
   | "reconcile_first"
@@ -25,6 +37,21 @@ export interface WorkItemTransitionInput {
 export interface FailWorkItemInput extends WorkItemTransitionInput {
   failureClass: FailureClass;
   nextActionAt?: string;
+}
+
+export function nextRetryActionAt(
+  attempts: number,
+  policy: WorkItemRetryPolicy,
+  now: Date = new Date(),
+  random: () => number = Math.random
+): string {
+  const exponentialSeconds = Math.min(
+    policy.retryMaxDelaySeconds,
+    policy.retryBaseDelaySeconds * 2 ** Math.max(0, attempts - 1)
+  );
+  const jitteredSeconds = exponentialSeconds * (0.75 + random() * 0.5);
+
+  return new Date(now.getTime() + Math.round(jitteredSeconds * 1000)).toISOString();
 }
 
 function targetStateForFailure(failureClass: FailureClass): string {
@@ -140,15 +167,13 @@ export async function completeWorkItem(
   });
 }
 
-export async function failWorkItem(database: ApplicationDatabase, input: FailWorkItemInput) {
-  if (
-    (input.failureClass === "retryable" || input.failureClass === "partial") &&
-    input.nextActionAt === undefined
-  ) {
-    throw applicationError(
-      "validation_error",
-      "Retryable work requires a next action time."
-    );
+export async function failWorkItem(
+  database: ApplicationDatabase,
+  input: FailWorkItemInput,
+  retryPolicy: WorkItemRetryPolicy = defaultWorkItemRetryPolicy
+) {
+  if (input.expectedState !== "leased") {
+    throw applicationError("validation_error", "Only leased work can be failed.");
   }
 
   return executeIdempotentCommand(database, {
@@ -158,10 +183,29 @@ export async function failWorkItem(database: ApplicationDatabase, input: FailWor
     operationName: "work_item.fail",
     payload: input,
     operation: async (transaction) => {
-      const targetState = targetStateForFailure(input.failureClass);
+      const attemptResult = await transaction.query(
+        "SELECT attempts FROM work_item WHERE work_item_id = $1 AND account_id = $2",
+        [input.workItemId, input.context.accountId]
+      );
+      const attempts = attemptResult.rows[0]?.attempts;
+      const attemptCount =
+        typeof attempts === "number" ? attempts : typeof attempts === "string" ? Number(attempts) : NaN;
+
+      if (!Number.isInteger(attemptCount) || attemptCount < 0) {
+        throw applicationError("not_found", "The requested work item was not found.");
+      }
+
+      const isRetryable = input.failureClass === "retryable" || input.failureClass === "partial";
+      const retryCapped = isRetryable && attemptCount >= retryPolicy.maxAttempts;
+      const targetState = retryCapped ? "exception" : targetStateForFailure(input.failureClass);
+      const nextActionAt =
+        isRetryable && !retryCapped
+          ? input.nextActionAt ?? nextRetryActionAt(attemptCount, retryPolicy)
+          : undefined;
+
       await transitionWorkItem(transaction, input, targetState, {
-        lastErrorClass: input.failureClass,
-        nextActionAt: input.nextActionAt
+        lastErrorClass: retryCapped ? "terminal" : input.failureClass,
+        nextActionAt
       });
 
       if (

@@ -16,10 +16,13 @@ type StoredRecord = {
   aggregateId: string;
   aggregateType: string;
   attempts: number;
+  confidence?: number;
+  contentId?: string;
   consumerOperation?: string;
   idempotencyKey?: string;
   payload?: unknown;
   platform?: string;
+  score?: number;
   state?: string;
   stateVersion?: number;
 };
@@ -30,9 +33,14 @@ class TestDatabase implements ApplicationDatabase {
   readonly contentUnits = new Map<string, StoredRecord>();
   readonly contentVersions = new Map<string, StoredRecord>();
   readonly offers = new Set<string>();
+  readonly offerSubjects = new Map<
+    string,
+    { externalOfferId: string | null; merchantOrProgram: string; productId: string; productName: string }
+  >();
   readonly performance = new Map<string, StoredRecord>();
   readonly products = new Set<string>();
   readonly publications = new Map<string, StoredRecord>();
+  readonly researchObservations = new Map<string, StoredRecord>();
   readonly selections = new Map<string, StoredRecord>();
   readonly workItems = new Map<string, StoredRecord>();
   readonly workItemKeys = new Map<string, string>();
@@ -43,6 +51,12 @@ class TestDatabase implements ApplicationDatabase {
 
   addOffer(offerId: string): void {
     this.offers.add(offerId);
+    this.offerSubjects.set(offerId, {
+      externalOfferId: "manual-offer-" + offerId.slice(-4),
+      merchantOrProgram: "manual-program",
+      productId: uuid(80),
+      productName: "Manual Product"
+    });
   }
 
   async withTransaction<T>(operation: (executor: ApplicationTransaction) => Promise<T>): Promise<T> {
@@ -50,9 +64,11 @@ class TestDatabase implements ApplicationDatabase {
       activities: this.activities,
       contentUnits: [...this.contentUnits],
       contentVersions: [...this.contentVersions],
+      offerSubjects: [...this.offerSubjects],
       performance: [...this.performance],
       products: [...this.products],
       publications: [...this.publications],
+      researchObservations: [...this.researchObservations],
       selections: [...this.selections],
       workItems: [...this.workItems],
       workItemKeys: [...this.workItemKeys]
@@ -64,12 +80,14 @@ class TestDatabase implements ApplicationDatabase {
       this.activities.splice(0, this.activities.length, ...snapshot.activities);
       this.restore(this.contentUnits, snapshot.contentUnits);
       this.restore(this.contentVersions, snapshot.contentVersions);
+      this.restore(this.offerSubjects, snapshot.offerSubjects);
       this.restore(this.performance, snapshot.performance);
       this.products.clear();
       for (const productId of snapshot.products) {
         this.products.add(productId);
       }
       this.restore(this.publications, snapshot.publications);
+      this.restore(this.researchObservations, snapshot.researchObservations);
       this.restore(this.selections, snapshot.selections);
       this.restore(this.workItems, snapshot.workItems);
       this.restore(this.workItemKeys, snapshot.workItemKeys);
@@ -105,6 +123,41 @@ class TestDatabase implements ApplicationDatabase {
     if (statement.startsWith("SELECT status FROM account")) {
       const account = this.accounts.get(String(values[0]));
       return { rows: account === undefined ? [] : [{ status: account.status }] };
+    }
+
+    if (statement.startsWith("SELECT p.product_id::text AS product_id")) {
+      const subject = this.offerSubjects.get(String(values[0]));
+      return {
+        rows:
+          subject === undefined
+            ? []
+            : [{
+                external_offer_id: subject.externalOfferId,
+                merchant_or_program: subject.merchantOrProgram,
+                offer_id: String(values[0]),
+                product_id: subject.productId,
+                product_name: subject.productName
+              }]
+      };
+    }
+
+    if (statement.startsWith("SELECT observation_id::text AS observation_id FROM research_observation")) {
+      const observationIds = values[1] as string[];
+      return {
+        rows: observationIds
+          .filter((observationId) => this.researchObservations.get(observationId)?.accountId === values[0])
+          .map((observationId) => ({ observation_id: observationId }))
+      };
+    }
+
+    if (statement.startsWith("SELECT content_id::text AS content_id, status FROM content_version")) {
+      const version = this.contentVersions.get(String(values[0]));
+      return {
+        rows:
+          version === undefined || version.accountId !== values[1]
+            ? []
+            : [{ content_id: version.contentId, status: version.state }]
+      };
     }
 
     if (statement.startsWith("INSERT INTO work_item")) {
@@ -156,7 +209,11 @@ class TestDatabase implements ApplicationDatabase {
     }
 
     if (statement.startsWith("SELECT account_id::text AS account_id")) {
-      const records = statement.includes("FROM publication") ? this.publications : this.workItems;
+      const records = statement.includes("FROM publication")
+        ? this.publications
+        : statement.includes("FROM selection_decision")
+          ? this.selections
+          : this.workItems;
       const item = records.get(String(values[0]));
       return {
         rows:
@@ -167,6 +224,16 @@ class TestDatabase implements ApplicationDatabase {
                 state: item.state,
                 state_version: String(item.stateVersion)
               }]
+      };
+    }
+
+    if (statement.startsWith("SELECT attempts FROM work_item")) {
+      const item = this.workItems.get(String(values[0]));
+      return {
+        rows:
+          item === undefined || item.accountId !== values[1]
+            ? []
+            : [{ attempts: item.attempts }]
       };
     }
 
@@ -208,7 +275,11 @@ class TestDatabase implements ApplicationDatabase {
         aggregateId: values[3],
         activityType: values[4],
         causationId: values[15],
+        confidence: values[11],
         correlationId: values[14],
+        inputReference: values[12],
+        outputReference: values[13],
+        policyVersion: values[10],
         stateFrom: values[7],
         stateTo: values[8]
       });
@@ -224,8 +295,21 @@ class TestDatabase implements ApplicationDatabase {
         aggregateId: String(values[0]),
         aggregateType: "selection_decision",
         attempts: 0,
+        confidence: values[7] === null ? undefined : Number(values[7]),
+        payload: values[6],
+        score: values[4] === null ? undefined : Number(values[4]),
         state: String(values[8]),
         stateVersion: 0
+      });
+      return { rows: [] };
+    }
+
+    if (statement.startsWith("INSERT INTO research_observation")) {
+      this.researchObservations.set(String(values[0]), {
+        accountId: String(values[1]),
+        aggregateId: String(values[0]),
+        aggregateType: "research_observation",
+        attempts: 0
       });
       return { rows: [] };
     }
@@ -240,6 +324,12 @@ class TestDatabase implements ApplicationDatabase {
         throw this.postgres("23503");
       }
       this.offers.add(String(values[0]));
+      this.offerSubjects.set(String(values[0]), {
+        externalOfferId: values[3] === null ? null : String(values[3]),
+        merchantOrProgram: String(values[2]),
+        productId: String(values[1]),
+        productName: "Product " + String(values[1]).slice(-4)
+      });
       return { rows: [] };
     }
 
@@ -257,7 +347,7 @@ class TestDatabase implements ApplicationDatabase {
         aggregateId: String(values[0]),
         aggregateType: "content_unit",
         attempts: 0,
-        state: String(values[7]),
+        state: statement.includes("'script_ready'") ? "script_ready" : String(values[7]),
         stateVersion: 0
       });
       return { rows: [] };
@@ -273,7 +363,12 @@ class TestDatabase implements ApplicationDatabase {
         aggregateId: String(values[0]),
         aggregateType: "content_version",
         attempts: 0,
-        state: String(values[5]),
+        contentId: String(values[1]),
+        state: statement.includes("'ready_for_production'")
+          ? "ready_for_production"
+          : statement.includes("'awaiting_publish_policy_review'")
+            ? "awaiting_publish_policy_review"
+            : String(values[5]),
         stateVersion: 0
       });
       return { rows: [] };
@@ -315,6 +410,21 @@ class TestDatabase implements ApplicationDatabase {
       publication.state = String(values[0]);
       publication.stateVersion = (publication.stateVersion ?? 0) + 1;
       return { rows: [{ state_version: String(publication.stateVersion) }] };
+    }
+
+    if (statement.startsWith("UPDATE selection_decision SET state")) {
+      const selection = this.selections.get(String(values[3]));
+      if (
+        selection === undefined ||
+        selection.accountId !== values[4] ||
+        selection.state !== values[5] ||
+        selection.stateVersion !== values[6]
+      ) {
+        return { rows: [] };
+      }
+      selection.state = String(values[0]);
+      selection.stateVersion = (selection.stateVersion ?? 0) + 1;
+      return { rows: [{ state_version: String(selection.stateVersion) }] };
     }
 
     if (statement.startsWith("INSERT INTO performance_observation")) {
@@ -402,6 +512,351 @@ describe("F5-F8 application foundation", () => {
     expect(
       [...database.workItems.values()].some((item) => item.idempotencyKey === "selection-missing-offer")
     ).toBe(false);
+  });
+
+  it("records a structured manual research observation in account scope", async () => {
+    const { accountId, commands, database } = createFixture();
+    const input = {
+      accountId,
+      context: context(accountId, "research-observation-1"),
+      externalReference: "manual-row-1",
+      mappingConfidence: 0.75,
+      observationId: uuid(70),
+      observedAt: "2026-09-18T00:00:00.000Z",
+      rawReference: { imported_by: "operator" },
+      sourceType: "manual_import"
+    };
+
+    expect(await commands.research.recordObservation(input)).toMatchObject({ replayed: false });
+    expect(
+      await commands.research.recordObservation({
+        ...input,
+        context: { ...input.context, requestId: "manual-import-retry" }
+      })
+    ).toMatchObject({ replayed: true });
+    expect(database.researchObservations.get(input.observationId)).toMatchObject({
+      accountId,
+      aggregateType: "research_observation"
+    });
+
+    await expect(
+      commands.research.recordObservation({
+        ...input,
+        context: context(accountId, "research-observation-invalid"),
+        observationId: uuid(71),
+        mappingConfidence: 2
+      })
+    ).rejects.toMatchObject({ code: "validation_error" });
+  });
+
+  it("persists a reproducible opportunity scorecard and accepts only one concurrent review", async () => {
+    const { accountId, commands, database, offerId } = createFixture();
+    const selectionId = uuid(73);
+    await commands.research.recordObservation({
+      accountId,
+      context: context(accountId, "opportunity-research-1"),
+      externalReference: "manual-market-row-73",
+      observationId: uuid(70),
+      observedAt: "2026-09-18T00:00:00.000Z",
+      rawReference: { imported_by: "operator" },
+      sourceType: "manual_import"
+    });
+    const input = {
+      context: context(accountId, "opportunity-evaluation-1"),
+      contextSnapshotReference: "snapshot://research/73",
+      evidence: {
+        contentabilityScore: 80,
+        demandScore: 90,
+        economicsScore: 70,
+        eligibility: "eligible" as const,
+        evidenceReferences: [{ observationId: uuid(70), source_type: "manual_import" }],
+        momentumScore: 80,
+        observedAt: new Date().toISOString(),
+        persistenceScore: 90,
+        rating: 4.5,
+        reviewCount: 100,
+        riskLevel: "high" as const,
+        saturationScore: 20,
+        trendScore: 70
+      },
+      offerId,
+      selectionCycleKey: "opportunity-cycle-1",
+      selectionId
+    };
+
+    expect(await commands.selection.evaluateCandidate(input)).toMatchObject({ replayed: false });
+    expect(
+      await commands.selection.evaluateCandidate({
+        ...input,
+        context: { ...input.context, requestId: "evaluation-retry" }
+      })
+    ).toMatchObject({ replayed: true });
+    expect(database.selections.get(selectionId)).toMatchObject({
+      accountId,
+      confidence: 1,
+      score: 82.9,
+      state: "evaluated",
+      stateVersion: 0
+    });
+
+    const storedScorecard = JSON.parse(String(database.selections.get(selectionId)?.payload));
+    expect(storedScorecard[0]).toMatchObject({
+      policy: { version: "opportunity-v1" },
+      type: "opportunity_selection_scorecard"
+    });
+    const approvalItem = [...database.workItems.values()].find(
+      (item) => item.consumerOperation === "workflow.approval.SelectionReview"
+    );
+    const approvalPayload = JSON.parse(String(approvalItem?.payload));
+    expect(approvalPayload.body.approval).toMatchObject({
+      product: { name: "Manual Product" },
+      risk_and_eligibility: { eligibility: "eligible", riskLevel: "high" },
+      selection_score: 82.9
+    });
+    const creationAudit = database.activities.find(
+      (activity) => activity.activityType === "selection.created"
+    );
+    expect(JSON.parse(String(creationAudit?.inputReference))).toMatchObject({
+      rubric_version: "opportunity-v1"
+    });
+
+    await commands.selection.transition({
+      context: context(accountId, "opportunity-approval-1"),
+      contextSnapshotReference: "snapshot://research/73",
+      expectedState: "evaluated",
+      expectedVersion: 0,
+      reviewerReference: "telegram:operator-1",
+      selectionId,
+      targetState: "selected"
+    });
+    expect(database.selections.get(selectionId)).toMatchObject({ state: "selected", stateVersion: 1 });
+
+    await expect(
+      commands.selection.transition({
+        context: context(accountId, "opportunity-approval-concurrent"),
+        contextSnapshotReference: "snapshot://research/73",
+        expectedState: "evaluated",
+        expectedVersion: 0,
+        reviewerReference: "telegram:operator-2",
+        selectionId,
+        targetState: "selected"
+      })
+    ).rejects.toMatchObject({ code: "state_conflict" });
+    await expect(
+      commands.selection.transition({
+        context: context(uuid(99), "opportunity-approval-wrong-account"),
+        contextSnapshotReference: "snapshot://research/73",
+        expectedState: "selected",
+        expectedVersion: 1,
+        reviewerReference: "telegram:operator-2",
+        selectionId,
+        targetState: "consumed"
+      })
+    ).rejects.toMatchObject({ code: "ownership_error" });
+
+    await commands.selection.evaluateCandidate({
+      ...input,
+      context: context(accountId, "opportunity-evaluation-blocked"),
+      evidence: { ...input.evidence, demandScore: undefined },
+      selectionCycleKey: "opportunity-cycle-blocked",
+      selectionId: uuid(74)
+    });
+    expect(database.selections.get(uuid(74))).toMatchObject({
+      confidence: undefined,
+      score: undefined,
+      state: "blocked"
+    });
+
+    await commands.selection.evaluateCandidate({
+      ...input,
+      context: context(accountId, "opportunity-evaluation-revision"),
+      selectionCycleKey: "opportunity-cycle-revision",
+      selectionId: uuid(75)
+    });
+    expect(database.selections).toHaveLength(3);
+  });
+
+  it("routes evaluated selections through durable human review before handoff", async () => {
+    const { accountId, commands, database, offerId } = createFixture();
+    const selectionId = uuid(72);
+
+    await commands.selection.create({
+      confidence: 0.6,
+      context: context(accountId, "selection-review-create"),
+      contextSnapshotReference: "snapshot://selection/72",
+      offerId,
+      requiresHumanReview: true,
+      rubricVersion: "rubric-v1",
+      score: 7,
+      selectionCycleKey: "cycle-review",
+      selectionId,
+      state: "evaluated"
+    });
+
+    expect(database.selections.get(selectionId)).toMatchObject({
+      accountId,
+      state: "evaluated",
+      stateVersion: 0
+    });
+    expect(
+      [...database.workItems.values()].some(
+        (item) => item.consumerOperation === "workflow.approval.SelectionReview" && item.accountId === accountId
+      )
+    ).toBe(true);
+
+    await commands.selection.transition({
+      context: context(accountId, "selection-review-approve"),
+      contextSnapshotReference: "snapshot://selection/72",
+      expectedState: "evaluated",
+      expectedVersion: 0,
+      reviewerReference: "operator-1",
+      selectionId,
+      targetState: "selected"
+    });
+
+    expect(database.selections.get(selectionId)).toMatchObject({
+      state: "selected",
+      stateVersion: 1
+    });
+    expect(
+      [...database.workItems.values()].some(
+        (item) => item.consumerOperation === "workflow.handoff.SelectionApproved" && item.accountId === accountId
+      )
+    ).toBe(true);
+
+    await expect(
+      commands.selection.transition({
+        context: context(uuid(99), "selection-review-wrong-account"),
+        contextSnapshotReference: "snapshot://selection/72",
+        expectedState: "selected",
+        expectedVersion: 1,
+        reviewerReference: "operator-2",
+        selectionId,
+        targetState: "consumed"
+      })
+    ).rejects.toMatchObject({ code: "ownership_error" });
+  });
+
+  it("keeps an assisted content package immutable, scoped, and awaiting policy review", async () => {
+    const { accountId, commands, database, offerId } = createFixture();
+    const selectionId = uuid(76);
+    const contentId = uuid(77);
+    const packageVersionId = uuid(78);
+    const producedVersionId = uuid(79);
+    await commands.selection.create({
+      confidence: 0.9,
+      context: context(accountId, "content-package-selection"),
+      contextSnapshotReference: "snapshot://selection/content-package",
+      offerId,
+      rubricVersion: "opportunity-v1",
+      score: 80,
+      selectionCycleKey: "content-package-cycle",
+      selectionId,
+      state: "selected"
+    });
+
+    const packageInput = {
+      accountId,
+      approvalResult: "human_approved",
+      audienceSnapshot: { scope: "account" },
+      brief: { objective: "assisted draft" },
+      contentFeatures: { angle: "problem-solution", intendedFormat: "short_video" },
+      contentId,
+      contentVersionId: packageVersionId,
+      context: context(accountId, "content-package-create"),
+      contextSnapshotReference: "snapshot://content-package/1",
+      offerId,
+      policySnapshot: { version: "draft-policy" },
+      productionMode: "assisted" as const,
+      requiredDisclosures: [],
+      scriptData: { body: "structured manual draft" },
+      selectionId,
+      variantKey: "primary",
+      versionNumber: 1
+    };
+
+    expect(await commands.content.createPackage(packageInput)).toMatchObject({ replayed: false });
+    expect(
+      await commands.content.createPackage({
+        ...packageInput,
+        context: { ...packageInput.context, requestId: "content-package-retry" }
+      })
+    ).toMatchObject({ replayed: true });
+    expect(database.contentUnits.get(contentId)).toMatchObject({ accountId, state: "script_ready" });
+    expect(database.contentVersions.get(packageVersionId)).toMatchObject({
+      accountId,
+      contentId,
+      state: "ready_for_production"
+    });
+    expect(
+      [...database.workItems.values()].some(
+        (item) => item.consumerOperation === "workflow.handoff.ContentReadyForProduction"
+      )
+    ).toBe(true);
+    expect(
+      [...database.workItems.values()].some(
+        (item) => item.consumerOperation === "workflow.production.ContentProduction" && item.accountId === accountId
+      )
+    ).toBe(true);
+
+    const productionInput = {
+      accountId,
+      approvalResult: "operator_recorded",
+      assetManifest: [{
+        byteSize: 1024,
+        contentType: "video/mp4",
+        rightsReference: "operator-record:1",
+        sha256: "a".repeat(64),
+        sourceType: "assisted_production" as const,
+        storageKey: "accounts/1/content/77/final.mp4"
+      }],
+      contentId,
+      contentVersionId: producedVersionId,
+      context: context(accountId, "content-production-record"),
+      contextSnapshotReference: "snapshot://production/1",
+      productionMode: "assisted" as const,
+      productionValidation: { asset_checksum_verified: true },
+      sourceContentVersionId: packageVersionId,
+      versionNumber: 2
+    };
+    expect(await commands.content.recordProduction(productionInput)).toMatchObject({ replayed: false });
+    expect(database.contentVersions.get(producedVersionId)).toMatchObject({
+      accountId,
+      contentId,
+      state: "awaiting_publish_policy_review"
+    });
+    expect(
+      [...database.workItems.values()].some(
+        (item) => item.consumerOperation === "workflow.handoff.ContentPublishable"
+      )
+    ).toBe(false);
+
+    await expect(
+      commands.content.recordProduction({
+        ...productionInput,
+        contentVersionId: packageVersionId,
+        context: context(accountId, "content-production-overwrite")
+      })
+    ).rejects.toMatchObject({ code: "validation_error" });
+    await expect(
+      commands.content.recordProduction({
+        ...productionInput,
+        assetManifest: [{ ...productionInput.assetManifest[0], storageKey: "https://storage.example/final.mp4" }],
+        contentVersionId: uuid(82),
+        context: context(accountId, "content-production-url")
+      })
+    ).rejects.toMatchObject({ code: "validation_error" });
+
+    const otherAccountId = uuid(83);
+    database.addAccount(otherAccountId);
+    await expect(
+      commands.content.recordProduction({
+        ...productionInput,
+        accountId: otherAccountId,
+        contentVersionId: uuid(84),
+        context: context(otherAccountId, "content-production-wrong-account")
+      })
+    ).rejects.toMatchObject({ code: "ownership_error" });
   });
 
   it("enforces publication account ownership, expected state, and expected version", async () => {

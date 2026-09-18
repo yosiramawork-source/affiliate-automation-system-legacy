@@ -8,6 +8,7 @@ import { registerApplicationCommandRoutes } from "../src/interfaces/http/applica
 const accountId = "00000000-0000-4000-8000-000000000001";
 const publicationId = "00000000-0000-4000-8000-000000000002";
 const correlationId = "00000000-0000-4000-8000-000000000003";
+const access = { internalApiToken: "test-internal-token" };
 
 describe("application command routes", () => {
   const applications: ReturnType<typeof buildApp>[] = [];
@@ -29,10 +30,13 @@ describe("application command routes", () => {
     } as unknown as ApplicationCommands;
     const app = buildApp(loadRuntimeConfig({ NODE_ENV: "test" }));
     applications.push(app);
-    registerApplicationCommandRoutes(app, commands);
+    registerApplicationCommandRoutes(app, commands, access);
 
     const response = await app.inject({
-      headers: { "x-request-id": "request_1234" },
+      headers: {
+        authorization: "Bearer test-internal-token",
+        "x-request-id": "request_1234"
+      },
       method: "POST",
       url: "/v1/commands/publications/" + publicationId + "/transitions",
       payload: {
@@ -67,9 +71,10 @@ describe("application command routes", () => {
     } as unknown as ApplicationCommands;
     const app = buildApp(loadRuntimeConfig({ NODE_ENV: "test" }));
     applications.push(app);
-    registerApplicationCommandRoutes(app, commands);
+    registerApplicationCommandRoutes(app, commands, access);
 
     const response = await app.inject({
+      headers: { authorization: "Bearer test-internal-token" },
       method: "POST",
       url: "/v1/commands/publications/not-a-uuid/transitions",
       payload: {}
@@ -77,6 +82,27 @@ describe("application command routes", () => {
 
     expect(response.statusCode).toBe(400);
     expect(response.json().error.code).toBe("validation_error");
+    expect(transition).not.toHaveBeenCalled();
+  });
+
+  it("rejects an unauthenticated request before reaching the command boundary", async () => {
+    const transition = vi.fn();
+    const commands = {
+      publication: { transition },
+      workItem: { complete: vi.fn() }
+    } as unknown as ApplicationCommands;
+    const app = buildApp(loadRuntimeConfig({ NODE_ENV: "test" }));
+    applications.push(app);
+    registerApplicationCommandRoutes(app, commands, access);
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/v1/commands/publications/" + publicationId + "/transitions",
+      payload: {}
+    });
+
+    expect(response.statusCode).toBe(401);
+    expect(response.json().error.code).toBe("unauthorized");
     expect(transition).not.toHaveBeenCalled();
   });
 });

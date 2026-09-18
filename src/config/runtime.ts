@@ -18,9 +18,23 @@ export interface DatabaseConfig {
   url: string;
 }
 
+export interface AccessConfig {
+  internalApiToken: string;
+}
+
+export interface WorkItemConfig {
+  leaseDurationSeconds: number;
+  maxAttempts: number;
+  reclaimBatchSize: number;
+  retryBaseDelaySeconds: number;
+  retryMaxDelaySeconds: number;
+}
+
 export interface ApplicationConfig {
+  access: AccessConfig;
   database: DatabaseConfig;
   runtime: RuntimeConfig;
+  workItems: WorkItemConfig;
 }
 
 function readPort(value: string | undefined): number {
@@ -110,6 +124,57 @@ function readDatabaseUrl(value: string | undefined): string {
   return value;
 }
 
+function readInternalApiToken(value: string | undefined): string {
+  if (value === undefined || value.trim() === "") {
+    throw new Error("INTERNAL_API_TOKEN is required.");
+  }
+
+  if (value.includes("replace-with-")) {
+    throw new Error("INTERNAL_API_TOKEN must not contain a placeholder value.");
+  }
+
+  return value;
+}
+
+export function loadAccessConfig(env: NodeJS.ProcessEnv = process.env): AccessConfig {
+  return { internalApiToken: readInternalApiToken(env.INTERNAL_API_TOKEN) };
+}
+
+export function loadWorkItemConfig(env: NodeJS.ProcessEnv = process.env): WorkItemConfig {
+  const retryBaseDelaySeconds = readPositiveInteger(
+    "WORK_ITEM_RETRY_BASE_DELAY_SECONDS",
+    env.WORK_ITEM_RETRY_BASE_DELAY_SECONDS,
+    30
+  );
+  const retryMaxDelaySeconds = readPositiveInteger(
+    "WORK_ITEM_RETRY_MAX_DELAY_SECONDS",
+    env.WORK_ITEM_RETRY_MAX_DELAY_SECONDS,
+    3600
+  );
+
+  if (retryMaxDelaySeconds < retryBaseDelaySeconds) {
+    throw new Error(
+      "WORK_ITEM_RETRY_MAX_DELAY_SECONDS must be greater than or equal to WORK_ITEM_RETRY_BASE_DELAY_SECONDS."
+    );
+  }
+
+  return {
+    leaseDurationSeconds: readPositiveInteger(
+      "WORK_ITEM_LEASE_DURATION_SECONDS",
+      env.WORK_ITEM_LEASE_DURATION_SECONDS,
+      300
+    ),
+    maxAttempts: readPositiveInteger("WORK_ITEM_MAX_ATTEMPTS", env.WORK_ITEM_MAX_ATTEMPTS, 5),
+    reclaimBatchSize: readPositiveInteger(
+      "WORK_ITEM_RECLAIM_BATCH_SIZE",
+      env.WORK_ITEM_RECLAIM_BATCH_SIZE,
+      25
+    ),
+    retryBaseDelaySeconds,
+    retryMaxDelaySeconds
+  };
+}
+
 export function loadRuntimeConfig(env: NodeJS.ProcessEnv = process.env): RuntimeConfig {
   return {
     environment: readNodeEnvironment(env.NODE_ENV),
@@ -145,7 +210,9 @@ export function loadApplicationConfig(env: NodeJS.ProcessEnv = process.env): App
   const runtime = loadRuntimeConfig(env);
 
   return {
+    access: loadAccessConfig(env),
     runtime,
-    database: loadDatabaseConfig(env, runtime.environment)
+    database: loadDatabaseConfig(env, runtime.environment),
+    workItems: loadWorkItemConfig(env)
   };
 }

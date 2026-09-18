@@ -1,19 +1,63 @@
 import type { ApplicationDatabase } from "./database/application-transaction.js";
-import { createAccount } from "./operations/account-commands.js";
+import type { WorkItemConfig } from "../config/runtime.js";
+import {
+  createAccount,
+  transitionAccountStatus,
+  updateAccountConfiguration
+} from "./operations/account-commands.js";
 import { createOffer, createProduct } from "./operations/catalog-commands.js";
 import { createContentUnit, createContentVersion } from "./operations/content-commands.js";
+import {
+  createContentPackage,
+  recordProducedContent
+} from "./operations/content-package-commands.js";
 import {
   createPublication,
   transitionPublicationCommand
 } from "./operations/publication-commands.js";
 import { recordPerformanceObservation } from "./operations/performance-commands.js";
-import { createSelectionDecision } from "./operations/selection-commands.js";
-import { completeWorkItem, failWorkItem, leaseWorkItem } from "./operations/work-item-lifecycle.js";
+import { recordResearchObservation } from "./operations/research-commands.js";
+import {
+  createSelectionDecision,
+  evaluateSelectionCandidate,
+  transitionSelectionDecision
+} from "./operations/selection-commands.js";
+import {
+  completeWorkItem,
+  defaultWorkItemRetryPolicy,
+  failWorkItem,
+  leaseWorkItem
+} from "./operations/work-item-lifecycle.js";
+import {
+  claimNextWorkItem,
+  reclaimExpiredWorkItems,
+  type WorkItemDispatchPolicy
+} from "./workflow/work-item-dispatch.js";
 
-export function createApplicationCommands(database: ApplicationDatabase) {
+export interface ApplicationCommandOptions {
+  workItems?: WorkItemConfig;
+}
+
+export function createApplicationCommands(
+  database: ApplicationDatabase,
+  options: ApplicationCommandOptions = {}
+) {
+  const workItemPolicy: WorkItemConfig = options.workItems ?? {
+    leaseDurationSeconds: 300,
+    maxAttempts: defaultWorkItemRetryPolicy.maxAttempts,
+    reclaimBatchSize: 25,
+    retryBaseDelaySeconds: defaultWorkItemRetryPolicy.retryBaseDelaySeconds,
+    retryMaxDelaySeconds: defaultWorkItemRetryPolicy.retryMaxDelaySeconds
+  };
+  const dispatchPolicy: WorkItemDispatchPolicy = workItemPolicy;
+
   return {
     account: {
-      create: (input: Parameters<typeof createAccount>[1]) => createAccount(database, input)
+      create: (input: Parameters<typeof createAccount>[1]) => createAccount(database, input),
+      transitionStatus: (input: Parameters<typeof transitionAccountStatus>[1]) =>
+        transitionAccountStatus(database, input),
+      updateConfiguration: (input: Parameters<typeof updateAccountConfiguration>[1]) =>
+        updateAccountConfiguration(database, input)
     },
     catalog: {
       createOffer: (input: Parameters<typeof createOffer>[1]) => createOffer(database, input),
@@ -21,10 +65,14 @@ export function createApplicationCommands(database: ApplicationDatabase) {
         createProduct(database, input)
     },
     content: {
+      createPackage: (input: Parameters<typeof createContentPackage>[1]) =>
+        createContentPackage(database, input),
       createUnit: (input: Parameters<typeof createContentUnit>[1]) =>
         createContentUnit(database, input),
       createVersion: (input: Parameters<typeof createContentVersion>[1]) =>
-        createContentVersion(database, input)
+        createContentVersion(database, input),
+      recordProduction: (input: Parameters<typeof recordProducedContent>[1]) =>
+        recordProducedContent(database, input)
     },
     performance: {
       record: (input: Parameters<typeof recordPerformanceObservation>[1]) =>
@@ -35,14 +83,27 @@ export function createApplicationCommands(database: ApplicationDatabase) {
       transition: (input: Parameters<typeof transitionPublicationCommand>[1]) =>
         transitionPublicationCommand(database, input)
     },
+    research: {
+      recordObservation: (input: Parameters<typeof recordResearchObservation>[1]) =>
+        recordResearchObservation(database, input)
+    },
     selection: {
       create: (input: Parameters<typeof createSelectionDecision>[1]) =>
-        createSelectionDecision(database, input)
+        createSelectionDecision(database, input),
+      evaluateCandidate: (input: Parameters<typeof evaluateSelectionCandidate>[1]) =>
+        evaluateSelectionCandidate(database, input),
+      transition: (input: Parameters<typeof transitionSelectionDecision>[1]) =>
+        transitionSelectionDecision(database, input)
     },
     workItem: {
+      claimNext: (context: Parameters<typeof claimNextWorkItem>[1]) =>
+        claimNextWorkItem(database, context, dispatchPolicy),
       complete: (input: Parameters<typeof completeWorkItem>[1]) => completeWorkItem(database, input),
-      fail: (input: Parameters<typeof failWorkItem>[1]) => failWorkItem(database, input),
-      lease: (input: Parameters<typeof leaseWorkItem>[1]) => leaseWorkItem(database, input)
+      fail: (input: Parameters<typeof failWorkItem>[1]) =>
+        failWorkItem(database, input, workItemPolicy),
+      lease: (input: Parameters<typeof leaseWorkItem>[1]) => leaseWorkItem(database, input),
+      reclaimExpired: (context: Parameters<typeof reclaimExpiredWorkItems>[1]) =>
+        reclaimExpiredWorkItems(database, context, dispatchPolicy)
     }
   };
 }

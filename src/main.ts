@@ -3,6 +3,11 @@ import { createApplicationCommands } from "./application/application-commands.js
 import { loadApplicationConfig } from "./config/runtime.js";
 import { createPostgresDatabase } from "./infrastructure/database/postgres-database.js";
 import { registerApplicationCommandRoutes } from "./interfaces/http/application-command-routes.js";
+import { registerContentPackageCommandRoutes } from "./interfaces/http/content-package-command-routes.js";
+import { registerControlPlaneRoutes } from "./interfaces/http/control-plane-routes.js";
+import { registerOrchestrationRoutes } from "./interfaces/http/orchestration-routes.js";
+import { registerResearchCommandRoutes } from "./interfaces/http/research-command-routes.js";
+import { registerSelectionCommandRoutes } from "./interfaces/http/selection-command-routes.js";
 import { safeErrorMetadata } from "./observability/safe-error.js";
 import { createApplicationLifecycle } from "./runtime/application-lifecycle.js";
 
@@ -10,8 +15,13 @@ async function main(): Promise<void> {
   const config = loadApplicationConfig();
   const app = buildApp(config.runtime);
   const database = createPostgresDatabase(config.database, app.log);
-  const commands = createApplicationCommands(database.commands);
-  registerApplicationCommandRoutes(app, commands);
+  const commands = createApplicationCommands(database.commands, { workItems: config.workItems });
+  registerApplicationCommandRoutes(app, commands, config.access);
+  registerContentPackageCommandRoutes(app, commands, config.access);
+  registerControlPlaneRoutes(app, commands, database.commands, config.access);
+  registerOrchestrationRoutes(app, commands, database.commands, config.access);
+  registerResearchCommandRoutes(app, commands, config.access);
+  registerSelectionCommandRoutes(app, commands, config.access);
   const lifecycle = createApplicationLifecycle(app, database, config.runtime);
   let shutdownInProgress = false;
 

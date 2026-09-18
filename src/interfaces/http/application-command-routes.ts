@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 
 import type { ApplicationCommands } from "../../application/application-commands.js";
+import type { AccessConfig } from "../../config/runtime.js";
 import {
   requireInteger,
   requireNonEmptyString,
@@ -8,6 +9,7 @@ import {
   requireUuid,
   validateCommandContext
 } from "../../application/commands/command-context.js";
+import { requireInternalAccess } from "./internal-access.js";
 
 function routeContext(body: Record<string, unknown>, requestId: string) {
   const provided = requireObject(body.context, "body.context");
@@ -16,9 +18,14 @@ function routeContext(body: Record<string, unknown>, requestId: string) {
 
 export function registerApplicationCommandRoutes(
   app: FastifyInstance,
-  commands: ApplicationCommands
+  commands: ApplicationCommands,
+  access: AccessConfig
 ): void {
-  app.post("/v1/commands/publications/:publicationId/transitions", async (request, reply) => {
+  app.post("/v1/commands/publications/:publicationId/transitions", {
+    preHandler: async (request) => {
+      requireInternalAccess(request, access);
+    }
+  }, async (request, reply) => {
     const body = requireObject(request.body, "body");
     const params = requireObject(request.params, "params");
     const publicationId = requireUuid(params.publicationId, "params.publicationId");
@@ -41,7 +48,11 @@ export function registerApplicationCommandRoutes(
     return reply.status(result.replayed ? 200 : 202).send(result);
   });
 
-  app.post("/v1/workflow/handoffs/:workItemId/acknowledgements", async (request, reply) => {
+  app.post("/v1/workflow/handoffs/:workItemId/acknowledgements", {
+    preHandler: async (request) => {
+      requireInternalAccess(request, access);
+    }
+  }, async (request, reply) => {
     const body = requireObject(request.body, "body");
     const params = requireObject(request.params, "params");
     const workItemId = requireUuid(params.workItemId, "params.workItemId");
