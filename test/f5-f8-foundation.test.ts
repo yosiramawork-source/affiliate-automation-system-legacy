@@ -19,6 +19,14 @@ type StoredRecord = {
   attempts: number;
   confidence?: number;
   contentId?: string;
+  attributionQuality?: string;
+  metricName?: string;
+  metricValue?: number;
+  publicationId?: string;
+  recordType?: string;
+  revision?: number;
+  windowEndedAt?: string;
+  windowStartedAt?: string;
   consumerOperation?: string;
   idempotencyKey?: string;
   mode?: string;
@@ -40,6 +48,7 @@ class TestDatabase implements ApplicationDatabase {
     { externalOfferId: string | null; merchantOrProgram: string; productId: string; productName: string }
   >();
   readonly performance = new Map<string, StoredRecord>();
+  readonly learningRecords = new Map<string, StoredRecord>();
   readonly products = new Set<string>();
   readonly publications = new Map<string, StoredRecord>();
   readonly researchObservations = new Map<string, StoredRecord>();
@@ -61,11 +70,38 @@ class TestDatabase implements ApplicationDatabase {
     });
   }
 
+  addPerformanceObservation(input: {
+    accountId: string;
+    attributionQuality: "unknown" | "low" | "medium" | "high";
+    metricName: string;
+    metricObservationId: string;
+    metricValue: number;
+    publicationId: string;
+    revision: number;
+    windowEndedAt: string;
+    windowStartedAt: string;
+  }): void {
+    this.performance.set(input.metricObservationId, {
+      accountId: input.accountId,
+      aggregateId: input.metricObservationId,
+      aggregateType: "performance_observation",
+      attempts: 0,
+      attributionQuality: input.attributionQuality,
+      metricName: input.metricName,
+      metricValue: input.metricValue,
+      publicationId: input.publicationId,
+      revision: input.revision,
+      windowEndedAt: input.windowEndedAt,
+      windowStartedAt: input.windowStartedAt
+    });
+  }
+
   async withTransaction<T>(operation: (executor: ApplicationTransaction) => Promise<T>): Promise<T> {
     const snapshot = structuredClone({
       activities: this.activities,
       contentUnits: [...this.contentUnits],
       contentVersions: [...this.contentVersions],
+      learningRecords: [...this.learningRecords],
       offerSubjects: [...this.offerSubjects],
       performance: [...this.performance],
       products: [...this.products],
@@ -82,6 +118,7 @@ class TestDatabase implements ApplicationDatabase {
       this.activities.splice(0, this.activities.length, ...snapshot.activities);
       this.restore(this.contentUnits, snapshot.contentUnits);
       this.restore(this.contentVersions, snapshot.contentVersions);
+      this.restore(this.learningRecords, snapshot.learningRecords);
       this.restore(this.offerSubjects, snapshot.offerSubjects);
       this.restore(this.performance, snapshot.performance);
       this.products.clear();
@@ -210,6 +247,55 @@ class TestDatabase implements ApplicationDatabase {
           publication === undefined
             ? []
             : [{ account_id: publication.accountId, state: publication.state }]
+      };
+    }
+
+    if (statement.startsWith("SELECT metric_observation_id::text AS metric_observation_id")) {
+      const observationIds = values[0] as string[];
+      return {
+        rows: observationIds
+          .map((observationId) => this.performance.get(observationId))
+          .filter((observation): observation is StoredRecord => observation?.accountId === values[1])
+          .map((observation) => ({
+            attribution_quality: observation.attributionQuality,
+            metric_name: observation.metricName,
+            metric_observation_id: observation.aggregateId,
+            metric_value: String(observation.metricValue),
+            publication_id: observation.publicationId,
+            revision: observation.revision,
+            window_ended_at: observation.windowEndedAt,
+            window_started_at: observation.windowStartedAt
+          }))
+      };
+    }
+
+    if (statement.startsWith("SELECT learning_id::text AS learning_id, record_type, confidence::text AS confidence")) {
+      const learningIds = values[0] as string[];
+      return {
+        rows: learningIds
+          .map((learningId) => this.learningRecords.get(learningId))
+          .filter((record): record is StoredRecord => record?.accountId === values[1])
+          .map((record) => ({
+            confidence: String(record.confidence),
+            learning_id: record.aggregateId,
+            record_type: record.recordType
+          }))
+      };
+    }
+
+    if (statement.startsWith("SELECT account_id::text AS account_id, record_type, status, state_version::text AS state_version FROM learning_record")) {
+      const learning = this.learningRecords.get(String(values[0]));
+      return {
+        rows:
+          learning === undefined
+            ? []
+            : [{
+                account_id: learning.accountId,
+                record_type: learning.recordType,
+                state: learning.state,
+                state_version: String(learning.stateVersion),
+                status: learning.state
+              }]
       };
     }
 
@@ -525,6 +611,54 @@ class TestDatabase implements ApplicationDatabase {
         attempts: 0
       });
       return { rows: [] };
+    }
+
+    if (statement.startsWith("INSERT INTO learning_record")) {
+      const recordType = statement.includes("'derived_metric'")
+        ? "derived_metric"
+        : statement.includes("'pattern'")
+          ? "pattern"
+          : statement.includes("'hypothesis'")
+            ? "hypothesis"
+            : "recommendation";
+      const state = recordType === "derived_metric"
+        ? "derived"
+        : recordType === "pattern"
+          ? "descriptive"
+          : recordType === "hypothesis"
+            ? "proposed"
+            : "awaiting_human_review";
+      this.learningRecords.set(String(values[0]), {
+        accountId: String(values[1]),
+        aggregateId: String(values[0]),
+        aggregateType: "learning_record",
+        attempts: 0,
+        confidence: Number(values[5]),
+        payload: values[2],
+        recordType,
+        state,
+        stateVersion: 0
+      });
+      return { rows: [] };
+    }
+
+    if (statement.startsWith("UPDATE learning_record SET record_type = CASE")) {
+      const learning = this.learningRecords.get(String(values[4]));
+      if (
+        learning === undefined ||
+        learning.accountId !== values[5] ||
+        learning.recordType !== "recommendation" ||
+        learning.state !== values[6] ||
+        learning.stateVersion !== values[7]
+      ) {
+        return { rows: [] };
+      }
+      if (values[0] === true) {
+        learning.recordType = "validated_rule";
+      }
+      learning.state = String(values[1]);
+      learning.stateVersion = (learning.stateVersion ?? 0) + 1;
+      return { rows: [{ state_version: String(learning.stateVersion) }] };
     }
 
     throw new Error("Unexpected test query: " + statement);
@@ -1262,6 +1396,169 @@ describe("F5-F8 application foundation", () => {
         accountId: otherAccountId,
         context: context(otherAccountId, "f14-wrong-account"),
         metricObservationId: uuid(100)
+      })
+    ).rejects.toMatchObject({ code: "ownership_error" });
+  });
+
+  it("keeps rule-based learning descriptive until a human approves an expiring rule", async () => {
+    const { accountId, commands, database } = createFixture();
+    const publicationId = uuid(101);
+    const numeratorId = uuid(102);
+    const denominatorId = uuid(103);
+    const derivedMetricId = uuid(104);
+    const patternId = uuid(105);
+    const hypothesisId = uuid(106);
+    const recommendationId = uuid(107);
+    database.addPerformanceObservation({
+      accountId,
+      attributionQuality: "medium",
+      metricName: "clicks",
+      metricObservationId: numeratorId,
+      metricValue: 12,
+      publicationId,
+      revision: 1,
+      windowEndedAt: "2026-09-18T12:00:00.000Z",
+      windowStartedAt: "2026-09-18T11:00:00.000Z"
+    });
+    database.addPerformanceObservation({
+      accountId,
+      attributionQuality: "medium",
+      metricName: "views",
+      metricObservationId: denominatorId,
+      metricValue: 100,
+      publicationId,
+      revision: 1,
+      windowEndedAt: "2026-09-18T12:00:00.000Z",
+      windowStartedAt: "2026-09-18T11:00:00.000Z"
+    });
+    const derivedInput = {
+      accountId,
+      context: context(accountId, "f15-derived"),
+      contextSnapshotReference: "snapshot://f15/derived",
+      denominatorObservationId: denominatorId,
+      derivedMetricId,
+      formulaVersion: "ratio-v1",
+      metricName: "click_through_rate",
+      metricUnit: "ratio",
+      numeratorObservationId: numeratorId,
+      ownerReference: "operator-1"
+    };
+    expect(await commands.learning.createDerivedRatio(derivedInput)).toMatchObject({ replayed: false });
+    expect(
+      await commands.learning.createDerivedRatio({
+        ...derivedInput,
+        context: { ...derivedInput.context, requestId: "f15-derived-retry" }
+      })
+    ).toMatchObject({ replayed: true });
+    expect(database.learningRecords.get(derivedMetricId)).toMatchObject({
+      accountId,
+      confidence: 0.75,
+      recordType: "derived_metric",
+      state: "derived"
+    });
+
+    await commands.learning.createPattern({
+      accountId,
+      context: context(accountId, "f15-pattern"),
+      contextSnapshotReference: "snapshot://f15/pattern",
+      derivedMetricIds: [derivedMetricId],
+      ownerReference: "operator-1",
+      pattern: { observation: "clicks relative to views in one measured window" },
+      patternId,
+      patternVersion: "pattern-v1"
+    });
+    expect(database.learningRecords.get(patternId)).toMatchObject({
+      recordType: "pattern",
+      state: "descriptive"
+    });
+    expect(JSON.parse(String(database.learningRecords.get(patternId)?.payload))).toEqual([
+      { pattern: expect.objectContaining({ claim_type: "descriptive_non_causal" }) }
+    ]);
+
+    await commands.learning.createHypothesis({
+      accountId,
+      context: context(accountId, "f15-hypothesis"),
+      contextSnapshotReference: "snapshot://f15/hypothesis",
+      hypothesis: { proposal: "test the descriptive pattern with a future cohort" },
+      hypothesisId,
+      hypothesisVersion: "hypothesis-v1",
+      ownerReference: "operator-1",
+      patternIds: [patternId]
+    });
+    expect(database.learningRecords.get(hypothesisId)).toMatchObject({
+      recordType: "hypothesis",
+      state: "proposed"
+    });
+    expect(JSON.parse(String(database.learningRecords.get(hypothesisId)?.payload))).toEqual([
+      { hypothesis: expect.objectContaining({ causality_status: "unvalidated" }) }
+    ]);
+
+    const recommendationInput = {
+      accountId,
+      context: context(accountId, "f15-recommendation"),
+      contextSnapshotReference: "snapshot://f15/recommendation",
+      hypothesisIds: [hypothesisId],
+      ownerReference: "operator-1",
+      recommendation: { action: "consider_this_pattern", scope: "account" },
+      recommendationId,
+      ruleVersion: "recommendation-v1"
+    };
+    await commands.learning.createRecommendation(recommendationInput);
+    expect(database.learningRecords.get(recommendationId)).toMatchObject({
+      recordType: "recommendation",
+      state: "awaiting_human_review",
+      stateVersion: 0
+    });
+    expect(JSON.parse(String(database.learningRecords.get(recommendationId)?.payload))).toEqual([
+      { recommendation: expect.objectContaining({ claim_type: "descriptive_non_causal" }) }
+    ]);
+
+    await expect(
+      commands.learning.reviewRecommendation({
+        accountId,
+        context: context(accountId, "f15-automated-review"),
+        contextSnapshotReference: "snapshot://f15/review",
+        decision: "approved",
+        expectedStatus: "awaiting_human_review",
+        expectedVersion: 0,
+        expiresAt: "2027-01-01T00:00:00.000Z",
+        learningId: recommendationId,
+        reviewEvidence: { checklist: "complete" },
+        reviewerReference: "telegram:operator-1"
+      })
+    ).rejects.toMatchObject({ code: "business_blocked" });
+
+    await commands.learning.reviewRecommendation({
+      accountId,
+      context: { ...context(accountId, "f15-human-review"), actorReference: "telegram:operator-1" },
+      contextSnapshotReference: "snapshot://f15/review",
+      decision: "approved",
+      expectedStatus: "awaiting_human_review",
+      expectedVersion: 0,
+      expiresAt: "2027-01-01T00:00:00.000Z",
+      learningId: recommendationId,
+      reviewEvidence: { checklist: "complete" },
+      reviewerReference: "telegram:operator-1"
+    });
+    expect(database.learningRecords.get(recommendationId)).toMatchObject({
+      recordType: "validated_rule",
+      state: "active",
+      stateVersion: 1
+    });
+    expect(
+      [...database.workItems.values()].some(
+        (item) => item.consumerOperation === "workflow.handoff.LearningApproved" && item.aggregateId === recommendationId
+      )
+    ).toBe(true);
+
+    const otherAccountId = uuid(108);
+    database.addAccount(otherAccountId);
+    await expect(
+      commands.learning.createDerivedRatio({
+        ...derivedInput,
+        accountId: otherAccountId,
+        context: context(otherAccountId, "f15-wrong-account"),
+        derivedMetricId: uuid(109)
       })
     ).rejects.toMatchObject({ code: "ownership_error" });
   });

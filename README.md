@@ -243,6 +243,22 @@ account-level evidence is retained as such rather than asserted as post-level ca
 No analytics or affiliate-report integration is configured in this phase. The protected
 MVP endpoint is `POST /v1/commands/performance/manual-imports`.
 
+## F15 human-reviewed learning
+
+F15 implements a narrow, rule-based learning layer. A derived ratio is reproducible
+only from two observed metrics in the same account, publication, and measurement window;
+its confidence reports evidence completeness from attribution quality, not a prediction
+of business outcome. The durable chain is derived metric+�u���R descriptive pattern �w^~)�v
+unvalidated hypothesis+�u���R descriptive recommendation. Pattern and recommendation are
+explicitly non-causal; a hypothesis never establishes causation. None can alter
+selection, content, publishing, or policy by itself.
+
+Only a named human reviewer can approve a recommendation as a validated rule. Approval
+requires review evidence and a future expiry date, is versioned/audited, and emits
+`LearningApproved`; rejection emits no learning handoff. No ML model, optimizer, or
+automatic business-policy change is included. The protected endpoints are under
+`/v1/commands/learning/...`.
+
 ## Available commands
 
 | Command | Purpose |

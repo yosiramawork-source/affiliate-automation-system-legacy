@@ -23,6 +23,13 @@ import {
 } from "./operations/publication-commands.js";
 import { recordPerformanceObservation } from "./operations/performance-commands.js";
 import { importManualPerformance } from "./operations/manual-performance-import-commands.js";
+import {
+  createDerivedRatioMetric,
+  createDescriptivePattern,
+  createDescriptiveRecommendation,
+  createHypothesis,
+  reviewLearningRecommendation
+} from "./operations/learning-commands.js";
 import { recordResearchObservation } from "./operations/research-commands.js";
 import {
   createSelectionDecision,
@@ -88,6 +95,18 @@ export function createApplicationCommands(
         importManualPerformance(database, input),
       record: (input: Parameters<typeof recordPerformanceObservation>[1]) =>
         recordPerformanceObservation(database, input)
+    },
+    learning: {
+      createDerivedRatio: (input: Parameters<typeof createDerivedRatioMetric>[1]) =>
+        createDerivedRatioMetric(database, input),
+      createPattern: (input: Parameters<typeof createDescriptivePattern>[1]) =>
+        createDescriptivePattern(database, input),
+      createRecommendation: (input: Parameters<typeof createDescriptiveRecommendation>[1]) =>
+        createDescriptiveRecommendation(database, input),
+      createHypothesis: (input: Parameters<typeof createHypothesis>[1]) =>
+        createHypothesis(database, input),
+      reviewRecommendation: (input: Parameters<typeof reviewLearningRecommendation>[1]) =>
+        reviewLearningRecommendation(database, input)
     },
     publication: {
       confirmAssisted: (input: Parameters<typeof confirmAssistedPublication>[1]) =>

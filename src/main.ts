@@ -7,6 +7,7 @@ import { registerContentPackageCommandRoutes } from "./interfaces/http/content-p
 import { registerControlPlaneRoutes } from "./interfaces/http/control-plane-routes.js";
 import { registerOrchestrationRoutes } from "./interfaces/http/orchestration-routes.js";
 import { registerPerformanceCommandRoutes } from "./interfaces/http/performance-command-routes.js";
+import { registerLearningCommandRoutes } from "./interfaces/http/learning-command-routes.js";
 import { registerPublishingCommandRoutes } from "./interfaces/http/publishing-command-routes.js";
 import { registerResearchCommandRoutes } from "./interfaces/http/research-command-routes.js";
 import { registerSelectionCommandRoutes } from "./interfaces/http/selection-command-routes.js";
@@ -23,6 +24,7 @@ async function main(): Promise<void> {
   registerControlPlaneRoutes(app, commands, database.commands, config.access);
   registerOrchestrationRoutes(app, commands, database.commands, config.access);
   registerPerformanceCommandRoutes(app, commands, config.access);
+  registerLearningCommandRoutes(app, commands, config.access);
   registerPublishingCommandRoutes(app, commands, config.access);
   registerResearchCommandRoutes(app, commands, config.access);
   registerSelectionCommandRoutes(app, commands, config.access);
