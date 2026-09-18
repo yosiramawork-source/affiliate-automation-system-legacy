@@ -229,6 +229,20 @@ The protected internal commands are the publishing-policy review and assisted
 publication endpoints under `/v1/commands/content-versions/...` and
 `/v1/commands/assisted-publications/...`.
 
+## F14 manual performance tracking
+
+F14 adds a protected structured manual-import boundary for performance facts from a
+published or tracking publication in the same account. Observed metrics are append-only,
+retain the manual source snapshot, measurement window, revision, and attribution
+quality, and emit `PerformanceWindowReady` for the learning boundary.
+
+Unavailable data is deliberately not stored as zero and does not emit a learning
+handoff. It records an immutable data-quality activity plus a durable review work item.
+High attribution quality requires operator-provided attribution evidence; lower-quality
+account-level evidence is retained as such rather than asserted as post-level causation.
+No analytics or affiliate-report integration is configured in this phase. The protected
+MVP endpoint is `POST /v1/commands/performance/manual-imports`.
+
 ## Available commands
 
 | Command | Purpose |

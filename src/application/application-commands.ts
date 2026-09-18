@@ -22,6 +22,7 @@ import {
   transitionPublicationCommand
 } from "./operations/publication-commands.js";
 import { recordPerformanceObservation } from "./operations/performance-commands.js";
+import { importManualPerformance } from "./operations/manual-performance-import-commands.js";
 import { recordResearchObservation } from "./operations/research-commands.js";
 import {
   createSelectionDecision,
@@ -83,6 +84,8 @@ export function createApplicationCommands(
         recordProducedContent(database, input)
     },
     performance: {
+      importManual: (input: Parameters<typeof importManualPerformance>[1]) =>
+        importManualPerformance(database, input),
       record: (input: Parameters<typeof recordPerformanceObservation>[1]) =>
         recordPerformanceObservation(database, input)
     },

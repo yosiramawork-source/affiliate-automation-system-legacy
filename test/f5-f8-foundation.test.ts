@@ -203,6 +203,16 @@ class TestDatabase implements ApplicationDatabase {
       };
     }
 
+    if (statement.startsWith("SELECT account_id::text AS account_id, state FROM publication")) {
+      const publication = this.publications.get(String(values[0]));
+      return {
+        rows:
+          publication === undefined
+            ? []
+            : [{ account_id: publication.accountId, state: publication.state }]
+      };
+    }
+
     if (statement.startsWith("INSERT INTO work_item")) {
       const isReceipt = statement.includes("'command_receipt'");
       const offset = isReceipt ? 0 : 0;
@@ -1139,6 +1149,121 @@ describe("F5-F8 application foundation", () => {
       state: "published",
       stateVersion: 4
     });
+  });
+
+  it("imports observed manual metrics without fabricating unavailable values", async () => {
+    const { accountId, commands, database, offerId } = createFixture();
+    const selectionId = uuid(92);
+    const contentId = uuid(93);
+    const contentVersionId = uuid(94);
+    const publicationId = uuid(95);
+    const observationId = uuid(96);
+    await commands.selection.create({
+      confidence: 0.8,
+      context: context(accountId, "f14-selection"),
+      contextSnapshotReference: "snapshot://f14/selection",
+      offerId,
+      rubricVersion: "opportunity-v1",
+      score: 80,
+      selectionCycleKey: "f14-selection-cycle",
+      selectionId,
+      state: "selected"
+    });
+    await commands.content.createUnit({
+      accountId,
+      context: context(accountId, "f14-content"),
+      contentId,
+      lifecycleState: "publishable",
+      offerId,
+      selectionId,
+      variantKey: "primary"
+    });
+    await commands.content.createVersion({
+      accountId,
+      contentId,
+      contentVersionId,
+      context: context(accountId, "f14-content-version"),
+      contextSnapshotReference: "snapshot://f14/content",
+      productionMode: "assisted",
+      stage: "production",
+      status: "publishable",
+      versionNumber: 1
+    });
+    await commands.publication.create({
+      accountId,
+      contentVersionId,
+      context: context(accountId, "f14-publication"),
+      mode: "assisted",
+      platform: "platform-a",
+      publicationId,
+      publishInstanceKey: "f14-published",
+      state: "published"
+    });
+
+    const observedInput = {
+      accountId,
+      attributionQuality: "medium" as const,
+      availability: "observed" as const,
+      context: context(accountId, "f14-observed"),
+      contextSnapshotReference: "snapshot://f14/performance",
+      metricName: "views",
+      metricObservationId: observationId,
+      metricUnit: "count",
+      metricValue: 100,
+      observedAt: "2026-09-18T12:10:00.000Z",
+      publicationId,
+      rawReference: { imported_by: "operator", source_row: "1" },
+      revision: 1,
+      windowEndedAt: "2026-09-18T12:00:00.000Z",
+      windowStartedAt: "2026-09-18T11:00:00.000Z"
+    };
+    expect(await commands.performance.importManual(observedInput)).toMatchObject({ replayed: false });
+    expect(
+      await commands.performance.importManual({
+        ...observedInput,
+        context: { ...observedInput.context, requestId: "f14-observed-retry" }
+      })
+    ).toMatchObject({ replayed: true });
+    expect(database.performance.get(observationId)).toMatchObject({ accountId });
+    expect(
+      [...database.workItems.values()].some(
+        (item) => item.consumerOperation === "workflow.handoff.PerformanceWindowReady"
+      )
+    ).toBe(true);
+
+    const unavailableId = uuid(97);
+    await commands.performance.importManual({
+      ...observedInput,
+      availability: "unavailable",
+      context: context(accountId, "f14-unavailable"),
+      metricObservationId: unavailableId,
+      metricValue: undefined
+    });
+    expect(database.performance.has(unavailableId)).toBe(false);
+    expect(
+      [...database.workItems.values()].some(
+        (item) => item.consumerOperation === "workflow.performance.DataQualityReview" && item.accountId === accountId
+      )
+    ).toBe(true);
+
+    await expect(
+      commands.performance.importManual({
+        ...observedInput,
+        attributionQuality: "high",
+        context: context(accountId, "f14-high-without-evidence"),
+        metricObservationId: uuid(98)
+      })
+    ).rejects.toMatchObject({ code: "validation_error" });
+    const otherAccountId = uuid(99);
+    database.addAccount(otherAccountId);
+    await expect(
+      commands.performance.importManual({
+        ...observedInput,
+        accountId: otherAccountId,
+        context: context(otherAccountId, "f14-wrong-account"),
+        metricObservationId: uuid(100)
+      })
+    ).rejects.toMatchObject({ code: "ownership_error" });
   });
 
   it("enforces publication account ownership, expected state, and expected version", async () => {
