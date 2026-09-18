@@ -15,11 +15,13 @@ type StoredRecord = {
   accountId?: string;
   aggregateId: string;
   aggregateType: string;
+  assetManifest?: unknown;
   attempts: number;
   confidence?: number;
   contentId?: string;
   consumerOperation?: string;
   idempotencyKey?: string;
+  mode?: string;
   payload?: unknown;
   platform?: string;
   score?: number;
@@ -157,6 +159,47 @@ class TestDatabase implements ApplicationDatabase {
           version === undefined || version.accountId !== values[1]
             ? []
             : [{ content_id: version.contentId, status: version.state }]
+      };
+    }
+
+    if (statement.startsWith("SELECT account_id::text AS account_id, status, state_version::text AS state_version FROM content_version")) {
+      const version = this.contentVersions.get(String(values[0]));
+      return {
+        rows:
+          version === undefined
+            ? []
+            : [{ account_id: version.accountId, status: version.state, state_version: String(version.stateVersion) }]
+      };
+    }
+
+    if (statement.startsWith("SELECT cv.account_id::text AS account_id, cv.status, cv.asset_manifest, a.platform")) {
+      const version = this.contentVersions.get(String(values[0]));
+      const account = version === undefined ? undefined : this.accounts.get(String(version.accountId));
+      return {
+        rows:
+          version === undefined || account === undefined
+            ? []
+            : [{
+                account_id: version.accountId,
+                asset_manifest: version.assetManifest ?? "[]",
+                platform: account.platform,
+                status: version.state
+              }]
+      };
+    }
+
+    if (statement.startsWith("SELECT account_id::text AS account_id, mode, state, state_version::text AS state_version FROM publication")) {
+      const publication = this.publications.get(String(values[0]));
+      return {
+        rows:
+          publication === undefined
+            ? []
+            : [{
+                account_id: publication.accountId,
+                mode: publication.mode,
+                state: publication.state,
+                state_version: String(publication.stateVersion)
+              }]
       };
     }
 
@@ -363,6 +406,7 @@ class TestDatabase implements ApplicationDatabase {
         aggregateId: String(values[0]),
         aggregateType: "content_version",
         attempts: 0,
+        assetManifest: statement.includes("'awaiting_publish_policy_review'") ? values[6] : values[7],
         contentId: String(values[1]),
         state: statement.includes("'ready_for_production'")
           ? "ready_for_production"
@@ -390,11 +434,42 @@ class TestDatabase implements ApplicationDatabase {
         aggregateId: String(values[0]),
         aggregateType: "publication",
         attempts: 0,
+        mode: statement.includes("'assisted'") ? "assisted" : String(values[5]),
         platform: String(values[3]),
-        state: String(values[6]),
+        state: statement.includes("'planned'") ? "planned" : String(values[6]),
         stateVersion: 0
       });
       return { rows: [] };
+    }
+
+    if (statement.startsWith("UPDATE content_version SET status = $1")) {
+      const version = this.contentVersions.get(String(values[1]));
+      if (
+        version === undefined ||
+        version.accountId !== values[2] ||
+        version.state !== values[3] ||
+        version.stateVersion !== values[4]
+      ) {
+        return { rows: [] };
+      }
+      version.state = String(values[0]);
+      version.stateVersion = (version.stateVersion ?? 0) + 1;
+      return { rows: [{ state_version: String(version.stateVersion) }] };
+    }
+
+    if (statement.startsWith("UPDATE publication SET state = $1, external_post_id")) {
+      const publication = this.publications.get(String(values[5]));
+      if (
+        publication === undefined ||
+        publication.accountId !== values[6] ||
+        publication.state !== values[7] ||
+        publication.stateVersion !== values[8]
+      ) {
+        return { rows: [] };
+      }
+      publication.state = String(values[0]);
+      publication.stateVersion = (publication.stateVersion ?? 0) + 1;
+      return { rows: [{ state_version: String(publication.stateVersion) }] };
     }
 
     if (statement.startsWith("UPDATE publication SET state")) {
@@ -857,6 +932,213 @@ describe("F5-F8 application foundation", () => {
         context: context(otherAccountId, "content-production-wrong-account")
       })
     ).rejects.toMatchObject({ code: "ownership_error" });
+  });
+
+  it("requires human publishing review, assisted confirmation, and reconciliation before post handoff", async () => {
+    const { accountId, commands, database, offerId } = createFixture();
+    const selectionId = uuid(85);
+    const contentId = uuid(86);
+    const scriptVersionId = uuid(87);
+    const producedVersionId = uuid(88);
+    const publicationId = uuid(89);
+    const reconciledPublicationId = uuid(90);
+
+    await commands.selection.create({
+      confidence: 0.9,
+      context: context(accountId, "f13-selection"),
+      contextSnapshotReference: "snapshot://f13/selection",
+      offerId,
+      rubricVersion: "opportunity-v1",
+      score: 85,
+      selectionCycleKey: "f13-selection-cycle",
+      selectionId,
+      state: "selected"
+    });
+    await commands.content.createPackage({
+      accountId,
+      approvalResult: "human_approved",
+      audienceSnapshot: { scope: "account" },
+      brief: { objective: "publishing verification" },
+      contentId,
+      contentVersionId: scriptVersionId,
+      context: context(accountId, "f13-package"),
+      contextSnapshotReference: "snapshot://f13/package",
+      offerId,
+      policySnapshot: { version: "unfinalized-policy" },
+      productionMode: "assisted",
+      requiredDisclosures: [],
+      scriptData: { body: "operator-authored" },
+      selectionId,
+      variantKey: "primary",
+      versionNumber: 1
+    });
+    await commands.content.recordProduction({
+      accountId,
+      approvalResult: "operator_recorded",
+      assetManifest: [{
+        byteSize: 2048,
+        contentType: "video/mp4",
+        sha256: "c".repeat(64),
+        sourceType: "assisted_production",
+        storageKey: "accounts/1/content/f13/output.mp4"
+      }],
+      contentId,
+      contentVersionId: producedVersionId,
+      context: context(accountId, "f13-production"),
+      contextSnapshotReference: "snapshot://f13/production",
+      productionMode: "assisted",
+      productionValidation: { checksum_verified: true },
+      sourceContentVersionId: scriptVersionId,
+      versionNumber: 2
+    });
+
+    await expect(
+      commands.publication.createAssisted({
+        accountId,
+        contentVersionId: producedVersionId,
+        context: context(accountId, "f13-before-review"),
+        contextSnapshotReference: "snapshot://f13/publish",
+        platform: "platform-a",
+        publicationId,
+        publishInstanceKey: "f13-before-review"
+      })
+    ).rejects.toMatchObject({ code: "business_blocked" });
+
+    await commands.content.reviewForPublishing({
+      accountId,
+      context: { ...context(accountId, "f13-policy-review"), actorReference: "telegram:operator-1" },
+      contentVersionId: producedVersionId,
+      contextSnapshotReference: "snapshot://f13/policy",
+      decision: "approved",
+      expectedStatus: "awaiting_publish_policy_review",
+      expectedVersion: 0,
+      reviewEvidence: { checklist_version: "operator-provided" },
+      reviewerReference: "telegram:operator-1"
+    });
+    expect(database.contentVersions.get(producedVersionId)).toMatchObject({
+      state: "publishable",
+      stateVersion: 1
+    });
+    expect(
+      [...database.workItems.values()].some(
+        (item) => item.consumerOperation === "workflow.handoff.ContentPublishable"
+      )
+    ).toBe(true);
+
+    await commands.publication.createAssisted({
+      accountId,
+      contentVersionId: producedVersionId,
+      context: context(accountId, "f13-publication-intent"),
+      contextSnapshotReference: "snapshot://f13/publish",
+      platform: "platform-a",
+      publicationId,
+      publishInstanceKey: "f13-primary"
+    });
+    expect(database.publications.get(publicationId)).toMatchObject({
+      mode: "assisted",
+      state: "planned",
+      stateVersion: 0
+    });
+    expect(
+      [...database.workItems.values()].some(
+        (item) => item.consumerOperation === "workflow.publishing.AssistedManualConfirmation"
+      )
+    ).toBe(true);
+    await commands.publication.transition({
+      context: context(accountId, "f13-publication-ready"),
+      contextSnapshotReference: "snapshot://f13/publish",
+      expectedState: "planned",
+      expectedVersion: 0,
+      publicationId,
+      targetState: "ready_to_publish"
+    });
+    await commands.publication.transition({
+      context: context(accountId, "f13-publication-awaiting"),
+      contextSnapshotReference: "snapshot://f13/publish",
+      expectedState: "ready_to_publish",
+      expectedVersion: 1,
+      publicationId,
+      targetState: "awaiting_human_action"
+    });
+    await commands.publication.confirmAssisted({
+      accountId,
+      confirmationEvidence: { manually_confirmed: true },
+      context: { ...context(accountId, "f13-publication-confirm"), actorReference: "telegram:operator-1" },
+      contextSnapshotReference: "snapshot://f13/publish",
+      expectedState: "awaiting_human_action",
+      expectedVersion: 2,
+      externalPostId: "manual-post-1",
+      publicationId,
+      publishedAt: "2026-09-18T12:00:00.000Z",
+      reviewerReference: "telegram:operator-1"
+    });
+    expect(database.publications.get(publicationId)).toMatchObject({ state: "published", stateVersion: 3 });
+    expect(
+      [...database.workItems.values()].some(
+        (item) => item.consumerOperation === "workflow.handoff.PostPublished" && item.aggregateId === publicationId
+      )
+    ).toBe(true);
+
+    await commands.publication.createAssisted({
+      accountId,
+      contentVersionId: producedVersionId,
+      context: context(accountId, "f13-reconcile-intent"),
+      contextSnapshotReference: "snapshot://f13/reconcile",
+      platform: "platform-a",
+      publicationId: reconciledPublicationId,
+      publishInstanceKey: "f13-reconcile"
+    });
+    await commands.publication.transition({
+      context: context(accountId, "f13-reconcile-ready"),
+      contextSnapshotReference: "snapshot://f13/reconcile",
+      expectedState: "planned",
+      expectedVersion: 0,
+      publicationId: reconciledPublicationId,
+      targetState: "ready_to_publish"
+    });
+    await commands.publication.transition({
+      context: context(accountId, "f13-reconcile-publishing"),
+      contextSnapshotReference: "snapshot://f13/reconcile",
+      expectedState: "ready_to_publish",
+      expectedVersion: 1,
+      publicationId: reconciledPublicationId,
+      targetState: "publishing"
+    });
+    await commands.publication.transition({
+      context: context(accountId, "f13-reconcile-unknown"),
+      contextSnapshotReference: "snapshot://f13/reconcile",
+      expectedState: "publishing",
+      expectedVersion: 2,
+      publicationId: reconciledPublicationId,
+      targetState: "outcome_unknown"
+    });
+    await expect(
+      commands.publication.transition({
+        context: context(accountId, "f13-reconcile-blind-retry"),
+        contextSnapshotReference: "snapshot://f13/reconcile",
+        expectedState: "outcome_unknown",
+        expectedVersion: 3,
+        publicationId: reconciledPublicationId,
+        targetState: "publishing"
+      })
+    ).rejects.toMatchObject({ code: "reconcile_required" });
+    await commands.publication.reconcileAssisted({
+      accountId,
+      context: { ...context(accountId, "f13-reconcile-confirm"), actorReference: "telegram:operator-1" },
+      contextSnapshotReference: "snapshot://f13/reconcile",
+      expectedState: "outcome_unknown",
+      expectedVersion: 3,
+      externalPostId: "reconciled-post-1",
+      publicationId: reconciledPublicationId,
+      reconciliationEvidence: { external_lookup: "matched" },
+      reviewerReference: "telegram:operator-1",
+      targetState: "published",
+      verifiedAt: "2026-09-18T12:05:00.000Z"
+    });
+    expect(database.publications.get(reconciledPublicationId)).toMatchObject({
+      state: "published",
+      stateVersion: 4
+    });
   });
 
   it("enforces publication account ownership, expected state, and expected version", async () => {

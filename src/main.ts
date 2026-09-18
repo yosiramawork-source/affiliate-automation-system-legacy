@@ -6,6 +6,7 @@ import { registerApplicationCommandRoutes } from "./interfaces/http/application-
 import { registerContentPackageCommandRoutes } from "./interfaces/http/content-package-command-routes.js";
 import { registerControlPlaneRoutes } from "./interfaces/http/control-plane-routes.js";
 import { registerOrchestrationRoutes } from "./interfaces/http/orchestration-routes.js";
+import { registerPublishingCommandRoutes } from "./interfaces/http/publishing-command-routes.js";
 import { registerResearchCommandRoutes } from "./interfaces/http/research-command-routes.js";
 import { registerSelectionCommandRoutes } from "./interfaces/http/selection-command-routes.js";
 import { safeErrorMetadata } from "./observability/safe-error.js";
@@ -20,6 +21,7 @@ async function main(): Promise<void> {
   registerContentPackageCommandRoutes(app, commands, config.access);
   registerControlPlaneRoutes(app, commands, database.commands, config.access);
   registerOrchestrationRoutes(app, commands, database.commands, config.access);
+  registerPublishingCommandRoutes(app, commands, config.access);
   registerResearchCommandRoutes(app, commands, config.access);
   registerSelectionCommandRoutes(app, commands, config.access);
   const lifecycle = createApplicationLifecycle(app, database, config.runtime);

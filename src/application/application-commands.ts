@@ -11,6 +11,12 @@ import {
   createContentPackage,
   recordProducedContent
 } from "./operations/content-package-commands.js";
+import { reviewContentForPublishing } from "./operations/content-publish-policy-commands.js";
+import {
+  confirmAssistedPublication,
+  createAssistedPublication,
+  reconcileAssistedPublication
+} from "./operations/assisted-publication-commands.js";
 import {
   createPublication,
   transitionPublicationCommand
@@ -71,6 +77,8 @@ export function createApplicationCommands(
         createContentUnit(database, input),
       createVersion: (input: Parameters<typeof createContentVersion>[1]) =>
         createContentVersion(database, input),
+      reviewForPublishing: (input: Parameters<typeof reviewContentForPublishing>[1]) =>
+        reviewContentForPublishing(database, input),
       recordProduction: (input: Parameters<typeof recordProducedContent>[1]) =>
         recordProducedContent(database, input)
     },
@@ -79,7 +87,13 @@ export function createApplicationCommands(
         recordPerformanceObservation(database, input)
     },
     publication: {
+      confirmAssisted: (input: Parameters<typeof confirmAssistedPublication>[1]) =>
+        confirmAssistedPublication(database, input),
       create: (input: Parameters<typeof createPublication>[1]) => createPublication(database, input),
+      createAssisted: (input: Parameters<typeof createAssistedPublication>[1]) =>
+        createAssistedPublication(database, input),
+      reconcileAssisted: (input: Parameters<typeof reconcileAssistedPublication>[1]) =>
+        reconcileAssistedPublication(database, input),
       transition: (input: Parameters<typeof transitionPublicationCommand>[1]) =>
         transitionPublicationCommand(database, input)
     },

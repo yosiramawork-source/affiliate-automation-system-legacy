@@ -211,6 +211,24 @@ confirmation before any TikTok action. The protected internal routes are
 `POST /v1/commands/content-packages` and
 `POST /v1/commands/content-versions/:contentVersionId/production-results`.
 
+## F13 human-gated assisted publishing
+
+F13 adds a versioned, human review boundary between production and publishing. An
+operator supplies the configured disclosure/claim review evidence and explicitly
+approves or rejects the produced version. Only an approved version emits
+`ContentPublishable`; F13 does not infer the policy decision, supply required claims,
+or connect to a policy vendor.
+
+An assisted publication records durable intent and a manual-confirmation work item. The
+operator must then record evidence plus an external post ID or URL to confirm a
+publication. External outcome uncertainty remains `outcome_unknown` and must be
+reconciled with evidence before it can become published, terminal, or unavailable. The
+MVP does not post to TikTok or invoke any platform API.
+
+The protected internal commands are the publishing-policy review and assisted
+publication endpoints under `/v1/commands/content-versions/...` and
+`/v1/commands/assisted-publications/...`.
+
 ## Available commands
 
 | Command | Purpose |
