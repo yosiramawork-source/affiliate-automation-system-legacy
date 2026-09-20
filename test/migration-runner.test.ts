@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import path from "node:path";
 
 import { resolveMigrationDirectory } from "../src/infrastructure/database/migration-path.js";
 import {
@@ -68,7 +69,7 @@ describe("migration runner", () => {
     const directory = resolveMigrationDirectory();
     const migrations = await loadMigrations(directory);
 
-    expect(directory).toContain("database\\migrations");
+    expect(directory).toContain(path.join("database", "migrations"));
     expect(migrations[0]?.version).toBe("0001");
   });
 
