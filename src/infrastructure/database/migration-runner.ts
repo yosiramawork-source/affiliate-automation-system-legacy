@@ -33,8 +33,8 @@ export interface MigrationRunResult {
 }
 
 export class MigrationError extends Error {
-  constructor(message: string) {
-    super(message);
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
     this.name = "MigrationError";
   }
 }
@@ -76,8 +76,11 @@ export async function loadMigrations(directory: string): Promise<Migration[]> {
   let entries;
   try {
     entries = await readdir(directory, { withFileTypes: true });
-  } catch {
-    throw new MigrationError(`Could not read migration directory "${directory}".`);
+  } catch (error) {
+    throw new MigrationError(
+      `Could not read migration directory "${directory}": ${error instanceof Error ? error.message : String(error)}.`,
+      { cause: error }
+    );
   }
 
   const migrations: Migration[] = [];
@@ -97,7 +100,17 @@ export async function loadMigrations(directory: string): Promise<Migration[]> {
     }
 
     const [, version, name] = matchedFilename;
-    const sql = await readFile(resolve(directory, entry.name), "utf8");
+    let sql: string;
+    try {
+      sql = await readFile(resolve(directory, entry.name), "utf8");
+    } catch (error) {
+      throw new MigrationError(
+        `Could not read migration file "${resolve(directory, entry.name)}": ${
+          error instanceof Error ? error.message : String(error)
+        }.`,
+        { cause: error }
+      );
+    }
     migrations.push({
       version,
       name,
@@ -159,9 +172,12 @@ export async function runMigrations(
           [migration.version, migration.name, migration.checksum]
         );
       });
-    } catch {
+    } catch (error) {
       throw new MigrationError(
-        `Migration "${migration.version}" failed; its transaction was rolled back.`
+        `Migration "${migration.version}" failed; its transaction was rolled back: ${
+          error instanceof Error ? error.message : String(error)
+        }.`,
+        { cause: error }
       );
     }
 

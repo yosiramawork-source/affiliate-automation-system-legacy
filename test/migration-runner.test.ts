@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { resolveMigrationDirectory } from "../src/infrastructure/database/migration-path.js";
 import {
   checksumMigration,
+  loadMigrations,
   MigrationError,
   runMigrations,
   sortAndValidateMigrations,
@@ -62,6 +64,14 @@ function createMigrationDatabase(initialHistory: readonly Migration[] = []) {
 }
 
 describe("migration runner", () => {
+  it("resolves migrations from the application location instead of process.cwd", async () => {
+    const directory = resolveMigrationDirectory();
+    const migrations = await loadMigrations(directory);
+
+    expect(directory).toContain("database\\migrations");
+    expect(migrations[0]?.version).toBe("0001");
+  });
+
   it("applies migrations in deterministic version order and tracks them", async () => {
     const first = createMigration("0001");
     const second = createMigration("0002");
@@ -104,11 +114,21 @@ describe("migration runner", () => {
     const broken = createMigration("0001", "BROKEN SQL");
     const { database, history } = createMigrationDatabase();
 
-    await expect(runMigrations(database, [broken])).rejects.toThrow(
-      "Migration \"0001\" failed; its transaction was rolled back."
-    );
+    const error = await runMigrations(database, [broken]).catch((caught) => caught);
+
+    expect(error).toMatchObject({
+      cause: expect.objectContaining({ message: "fixture migration failed" }),
+      message: 'Migration "0001" failed; its transaction was rolled back: fixture migration failed.'
+    });
 
     expect(history.has("0001")).toBe(false);
+  });
+
+  it("includes the filesystem cause when a migration directory cannot be read", async () => {
+    await expect(loadMigrations("missing-migration-directory")).rejects.toMatchObject({
+      cause: expect.objectContaining({ code: "ENOENT" }),
+      message: expect.stringContaining("Could not read migration directory")
+    });
   });
 
   it("rejects invalid and duplicate migration versions before execution", () => {
