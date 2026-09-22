@@ -61,9 +61,28 @@ state/version conflicts are reported to the reviewer instead of being retried bl
    bot token there. Create an HTTP Header Auth credential named `Affiliate Engine
    Internal API` with header `Authorization` and value `Bearer <INTERNAL_API_TOKEN>`.
 5. Import both JSON files from `n8n/workflows/`. Replace the imported credential
-   references with those two credentials, save, and activate both workflows. The
-   Telegram Trigger uses polling through the n8n Telegram credential, so no public URL
-   or ngrok is required for the local MVP.
+   references with those two credentials, save, and activate both workflows.
+6. The callback workflow uses the Telegram Trigger webhook. For local development
+   with ngrok, set the following values in `.env` using the current ngrok hostname:
+
+   ```dotenv
+   N8N_HOST=localhost
+   N8N_PROTOCOL=http
+   N8N_WEBHOOK_URL=https://resent-mahogany-colony.ngrok-free.dev/
+   N8N_PROXY_HOPS=1
+   N8N_EDITOR_BASE_URL=http://localhost:5678
+   ```
+
+   Recreate n8n so the new environment is applied:
+
+   ```powershell
+   docker compose up -d --force-recreate n8n
+   docker compose exec n8n printenv N8N_HOST N8N_PROTOCOL N8N_WEBHOOK_URL N8N_PROXY_HOPS
+   ```
+
+   Telegram accepts only the public HTTPS URL for this webhook. Do not use a stale
+   or changed ngrok hostname. The dispatcher workflow remains an internal scheduled
+   workflow and does not require a Telegram webhook.
 
 The workflow files intentionally contain no token, chat secret, or database credential.
 The n8n credential store and `.env` remain the only secret configuration locations.
