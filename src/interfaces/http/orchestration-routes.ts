@@ -91,6 +91,46 @@ export function registerOrchestrationRoutes(
     return { workItem: workItem ?? null };
   });
 
+  app.get("/v1/orchestration/accounts/:accountId/work-items/:workItemId", {
+    preHandler: async (request) => {
+      requireInternalAccess(request, access);
+    }
+  }, async (request) => {
+    const params = requireObject(request.params, "params");
+    const accountId = requireUuid(params.accountId, "params.accountId");
+    const workItemId = requireUuid(params.workItemId, "params.workItemId");
+    const result = await database.query(
+      "SELECT work_item_id::text AS work_item_id, aggregate_id::text AS aggregate_id, aggregate_type, " +
+        "item_type, consumer_or_operation, payload, state, attempts, state_version::text AS state_version, " +
+        "correlation_id::text AS correlation_id, causation_id::text AS causation_id " +
+        "FROM work_item WHERE account_id = $1 AND work_item_id = $2",
+      [accountId, workItemId]
+    );
+    const row = result.rows[0];
+    if (row === undefined) {
+      throw applicationError("not_found", "The requested work item was not found for this account.");
+    }
+
+    return {
+      workItem: {
+        aggregateId: requireNonEmptyString(row.aggregate_id, "workItem.aggregateId"),
+        aggregateType: requireNonEmptyString(row.aggregate_type, "workItem.aggregateType"),
+        attempts: requireInteger(Number(row.attempts), "workItem.attempts"),
+        consumerOrOperation: requireNonEmptyString(row.consumer_or_operation, "workItem.consumerOrOperation"),
+        itemType: requireNonEmptyString(row.item_type, "workItem.itemType"),
+        payload: requireObject(row.payload, "workItem.payload"),
+        state: requireNonEmptyString(row.state, "workItem.state"),
+        stateVersion: requireInteger(Number(row.state_version), "workItem.stateVersion"),
+        correlationId: requireNonEmptyString(row.correlation_id, "workItem.correlationId"),
+        causationId:
+          row.causation_id === null || row.causation_id === undefined
+            ? undefined
+            : requireNonEmptyString(row.causation_id, "workItem.causationId"),
+        workItemId: requireNonEmptyString(row.work_item_id, "workItem.workItemId")
+      }
+    };
+  });
+
   app.post("/v1/orchestration/accounts/:accountId/expired-lease-reclaims", {
     preHandler: async (request) => {
       requireInternalAccess(request, access);

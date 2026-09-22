@@ -46,6 +46,9 @@ services:
       GENERIC_TIMEZONE: ${N8N_TIMEZONE:-Asia/Jakarta}
       INTERNAL_API_BASE_URL: http://app:3000
       INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?Set INTERNAL_API_TOKEN in .env}
+      N8N_API_BASE_URL: http://app:3000
+      TELEGRAM_REVIEW_ACCOUNT_ID: ${TELEGRAM_REVIEW_ACCOUNT_ID:?Set TELEGRAM_REVIEW_ACCOUNT_ID in .env}
+      TELEGRAM_REVIEWER_CHAT_ID: ${TELEGRAM_REVIEWER_CHAT_ID:?Set TELEGRAM_REVIEWER_CHAT_ID in .env}
     depends_on:
       app:
         condition: service_started

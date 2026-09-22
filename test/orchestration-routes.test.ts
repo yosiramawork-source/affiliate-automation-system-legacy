@@ -85,4 +85,54 @@ describe("orchestration routes", () => {
     expect(response.statusCode).toBe(403);
     expect(claimNext).not.toHaveBeenCalled();
   });
+
+  it("reads a work item only through the explicit account boundary", async () => {
+    const workItemId = "00000000-0000-4000-8000-000000000004";
+    const database = {
+      query: vi.fn(async () => ({
+        rows: [{
+          aggregate_id: "00000000-0000-4000-8000-000000000005",
+          aggregate_type: "selection_decision",
+          attempts: "1",
+          consumer_or_operation: "workflow.approval.SelectionReview",
+          item_type: "approval",
+          payload: { approval: { selection_id: "00000000-0000-4000-8000-000000000005" } },
+          state: "leased",
+          state_version: "1",
+          correlation_id: correlationId,
+          causation_id: null,
+          work_item_id: workItemId
+        }]
+      }))
+    } as unknown as ApplicationDatabase;
+    const commands = {
+      workItem: {
+        claimNext: vi.fn(),
+        fail: vi.fn(),
+        reclaimExpired: vi.fn()
+      }
+    } as unknown as ApplicationCommands;
+    const app = buildApp(loadRuntimeConfig({ NODE_ENV: "test" }));
+    applications.push(app);
+    registerOrchestrationRoutes(app, commands, database, access);
+
+    const response = await app.inject({
+      headers: { authorization: "Bearer test-internal-token" },
+      method: "GET",
+      url: "/v1/orchestration/accounts/" + accountId + "/work-items/" + workItemId
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      workItem: {
+        state: "leased",
+        stateVersion: 1,
+        workItemId
+      }
+    });
+    expect(database.query).toHaveBeenCalledWith(expect.stringContaining("account_id = $1"), [
+      accountId,
+      workItemId
+    ]);
+  });
 });

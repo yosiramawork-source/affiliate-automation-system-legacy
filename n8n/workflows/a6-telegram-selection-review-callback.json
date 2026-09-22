@@ -1,0 +1,261 @@
+{
+  "name": "A6 Telegram Selection Review - Callback",
+  "active": false,
+  "settings": {},
+  "versionId": "a6000000-0000-4000-8000-000000000002",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "callback_query"
+        ]
+      },
+      "id": "a6000000-0000-4000-8000-000000000020",
+      "name": "Telegram callback trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "REPLACE_WITH_N8N_TELEGRAM_CREDENTIAL_ID",
+          "name": "Affiliate Telegram Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const callback = $json.callback_query;\nif (!callback || !callback.data || !callback.message || !callback.message.chat) throw new Error('Unsupported Telegram update.');\nconst chatId = String(callback.message.chat.id);\nconst allowed = String($env.TELEGRAM_REVIEWER_CHAT_ID || '').split(',').map((value) => value.trim()).filter(Boolean);\nif (!allowed.includes(chatId)) throw new Error('Telegram reviewer is not allowlisted.');\nconst parts = String(callback.data).split('|');\nif (parts.length !== 3 || parts[0] !== 'a' || !['selected','rejected'].includes(parts[2])) throw new Error('Unsupported review callback.');\nconst accountId = String($env.TELEGRAM_REVIEW_ACCOUNT_ID || '').trim();\nif (!accountId) throw new Error('TELEGRAM_REVIEW_ACCOUNT_ID is not configured.');\nreturn [{json:{accountId, callbackQueryId:String(callback.id), chatId, decision:parts[2], updateId:String($json.update_id || callback.id), workItemId:parts[1]}}];"
+      },
+      "id": "a6000000-0000-4000-8000-000000000021",
+      "name": "Validate reviewer callback",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{$env.N8N_API_BASE_URL + '/v1/orchestration/accounts/' + $json.accountId + '/work-items/' + $json.workItemId}}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "responsePropertyName": "workItemResponse"
+            }
+          }
+        }
+      },
+      "id": "a6000000-0000-4000-8000-000000000022",
+      "name": "Read claimed work item",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        680,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_N8N_CREDENTIAL_ID",
+          "name": "Affiliate Engine Internal API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $json.workItemResponse || $json;\nconst workItem = response.workItem;\nif (!workItem || workItem.state !== 'leased') throw new Error('This review work item is no longer leased.');\nconst payload = workItem.payload || {};\nconst snapshot = payload.context_snapshot_reference;\nif (typeof snapshot !== 'string' || snapshot.length === 0) throw new Error('Review work item has no context snapshot reference.');\nconst reviewerReference = 'telegram:' + $json.chatId;\nconst context = {accountId:$json.accountId,actorReference:reviewerReference,actorType:'human',causationId:workItem.causationId,correlationId:workItem.correlationId,idempotencyKey:'telegram-review-' + $json.updateId,policyVersion:'a6-v1'};\nreturn [{json:{...$json, workItem, transitionBody:JSON.stringify({context,contextSnapshotReference:snapshot,expectedState:'evaluated',expectedVersion:workItem.stateVersion,reasonCode:'telegram_reviewer',reviewerReference,selectionId:workItem.aggregateId,targetState:$json.decision}),ackBody:JSON.stringify({context:{...context,idempotencyKey:'telegram-ack-' + $json.updateId},expectedState:'leased',expectedVersion:workItem.stateVersion,reasonCode:'telegram_selection_review',workItemId:workItem.workItemId}),successText:'Selection ' + $json.decision + ' recorded for ' + workItem.aggregateId + '.',duplicateText:'This Telegram review update was already processed or the work item changed.'}}];"
+      },
+      "id": "a6000000-0000-4000-8000-000000000023",
+      "name": "Build transition context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.N8N_API_BASE_URL + '/v1/commands/selections/' + $json.workItem.aggregateId + '/transitions'}}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{$json.transitionBody}}",
+        "options": {
+          "response": {
+            "response": {
+              "responsePropertyName": "transitionResponse",
+              "neverError": true
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "a6000000-0000-4000-8000-000000000024",
+      "name": "Apply selection transition",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1120,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_N8N_CREDENTIAL_ID",
+          "name": "Affiliate Engine Internal API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const result = $json.transitionResponse || {};\nconst errorCode = result.error && result.error.code;\nif (errorCode) return [{json:{...$json, reviewStatus:'duplicate_or_conflict', reviewerText:$json.duplicateText}}];\nreturn [{json:{...$json, reviewStatus:'transitioned'}}];"
+      },
+      "id": "a6000000-0000-4000-8000-000000000025",
+      "name": "Classify transition result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1340,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{$json.reviewStatus}}",
+              "rightValue": "transitioned",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "a6000000-0000-4000-8000-000000000026",
+      "name": "Transition succeeded",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1560,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.N8N_API_BASE_URL + '/v1/workflow/handoffs/' + $json.workItem.workItemId + '/acknowledgements'}}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{$json.ackBody}}",
+        "options": {}
+      },
+      "id": "a6000000-0000-4000-8000-000000000027",
+      "name": "Acknowledge leased work item",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1780,
+        220
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_N8N_CREDENTIAL_ID",
+          "name": "Affiliate Engine Internal API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{$json.chatId}}",
+        "text": "={{$json.successText}}"
+      },
+      "id": "a6000000-0000-4000-8000-000000000028",
+      "name": "Confirm review to Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2000,
+        220
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "REPLACE_WITH_N8N_TELEGRAM_CREDENTIAL_ID",
+          "name": "Affiliate Telegram Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{$json.chatId}}",
+        "text": "={{$json.reviewerText}}"
+      },
+      "id": "a6000000-0000-4000-8000-000000000029",
+      "name": "Explain duplicate review",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1780,
+        400
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "REPLACE_WITH_N8N_TELEGRAM_CREDENTIAL_ID",
+          "name": "Affiliate Telegram Bot"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Telegram callback trigger": {
+      "main": [[{"node":"Validate reviewer callback","type":"main","index":0}]]
+    },
+    "Validate reviewer callback": {
+      "main": [[{"node":"Read claimed work item","type":"main","index":0}]]
+    },
+    "Read claimed work item": {
+      "main": [[{"node":"Build transition context","type":"main","index":0}]]
+    },
+    "Build transition context": {
+      "main": [[{"node":"Apply selection transition","type":"main","index":0}]]
+    },
+    "Apply selection transition": {
+      "main": [[{"node":"Classify transition result","type":"main","index":0}]]
+    },
+    "Classify transition result": {
+      "main": [[{"node":"Transition succeeded","type":"main","index":0}]]
+    },
+    "Transition succeeded": {
+      "main": [[{"node":"Acknowledge leased work item","type":"main","index":0}], [{"node":"Explain duplicate review","type":"main","index":0}]]
+    },
+    "Acknowledge leased work item": {
+      "main": [[{"node":"Confirm review to Telegram","type":"main","index":0}]]
+    }
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

@@ -243,6 +243,16 @@ account-level evidence is retained as such rather than asserted as post-level ca
 No analytics or affiliate-report integration is configured in this phase. The protected
 MVP endpoint is `POST /v1/commands/performance/manual-imports`.
 
+## A6 Telegram human-gated review
+
+The local Telegram reviewer adapter is implemented as two n8n workflows under
+`n8n/workflows/`. The dispatcher claims only the configured `TELEGRAM_REVIEW_ACCOUNT_ID`
+work items and sends a review message. The callback workflow allowlists
+`TELEGRAM_REVIEWER_CHAT_ID`, reloads the work item and canonical state/version through
+the Application API, then calls the existing selection transition and acknowledgement
+routes. PostgreSQL remains the source of truth; Telegram and n8n contain no business
+state or approval rules. See `n8n/README.md` for credential setup and local activation.
+
 ## F15 human-reviewed learning
 
 F15 implements a narrow, rule-based learning layer. A derived ratio is reproducible
