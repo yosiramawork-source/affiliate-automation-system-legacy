@@ -234,6 +234,11 @@ The protected internal commands are the publishing-policy review and assisted
 publication endpoints under `/v1/commands/content-versions/...` and
 `/v1/commands/assisted-publications/...`.
 
+Operationally verified end-to-end: a produced content version can be reviewed and 
+approved to `publishable`. An assisted publication can then transition through its full
+lifecycle (`planned` → `ready_to_publish` → `awaiting_human_action` → `published` → 
+`tracking`) using explicit commands and human confirmation evidence.
+
 ## F14 manual performance tracking
 
 F14 adds a protected structured manual-import boundary for performance facts from a
@@ -247,6 +252,10 @@ High attribution quality requires operator-provided attribution evidence; lower-
 account-level evidence is retained as such rather than asserted as post-level causation.
 No analytics or affiliate-report integration is configured in this phase. The protected
 MVP endpoint is `POST /v1/commands/performance/manual-imports`.
+
+Operationally verified end-to-end: observed metrics (e.g. views, clicks) are correctly
+imported with attribution evidence and emit handoffs, while explicit unavailable metrics 
+trigger a `data_quality` work item for operator review rather than logging zeros.
 
 ## A6 Telegram human-gated review
 
