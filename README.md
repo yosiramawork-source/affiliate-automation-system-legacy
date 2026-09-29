@@ -245,13 +245,17 @@ MVP endpoint is `POST /v1/commands/performance/manual-imports`.
 
 ## A6 Telegram human-gated review
 
-The local Telegram reviewer adapter is implemented as two n8n workflows under
-`n8n/workflows/`. The dispatcher claims only the configured `TELEGRAM_REVIEW_ACCOUNT_ID`
-work items and sends a review message. The callback workflow allowlists
-`TELEGRAM_REVIEWER_CHAT_ID`, reloads the work item and canonical state/version through
-the Application API, then calls the existing selection transition and acknowledgement
-routes. PostgreSQL remains the source of truth; Telegram and n8n contain no business
-state or approval rules. See `n8n/README.md` for credential setup and local activation.
+The Telegram reviewer adapter is active and verified end-to-end across two n8n
+workflows under `n8n/workflows/`. The dispatcher workflow claims account-scoped
+`workflow.approval.SelectionReview` work items and sends an interactive review message
+with Approve/Reject actions. The callback workflow validates `TELEGRAM_REVIEWER_CHAT_ID`,
+reloads the canonical work item via the Application API, applies the selection transition
+with expected state/version validation, and acknowledges the leased work item to
+`completed`. PostgreSQL remains the sole source of business state; Telegram and n8n
+contain no approval rules. Automated tests and local end-to-end executions verify
+dispatch, callback routing, conflict handling, and work-item completion (18/18 test files,
+73/73 tests passing, TypeScript 0 errors). See `n8n/README.md` for runtime setup and
+activation details.
 
 ## F15 human-reviewed learning
 

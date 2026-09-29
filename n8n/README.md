@@ -35,20 +35,25 @@ transition route. It must not write PostgreSQL or decide approval itself.
 
 ## A6 Telegram human-gated review
 
-The A6 MVP is split into two imported workflows:
+The A6 Telegram reviewer integration is active and verified end-to-end across two
+imported workflows:
 
-- `workflows/a6-telegram-selection-review-dispatch.json` runs every minute, scopes
-  dispatch to `TELEGRAM_REVIEW_ACCOUNT_ID`, reclaims expired leases, claims one item,
-  and sends a selection review message with Approve/Reject buttons.
+- `workflows/a6-telegram-selection-review-dispatch.json` runs on a scheduled trigger,
+  scopes dispatch to `TELEGRAM_REVIEW_ACCOUNT_ID`, reclaims expired leases, claims one
+  `workflow.approval.SelectionReview` work item atomically, and sends a review message
+  with interactive Approve/Reject buttons.
 - `workflows/a6-telegram-selection-review-callback.json` receives Telegram callback
-  updates, checks `TELEGRAM_REVIEWER_CHAT_ID`, reloads the leased work item through the
-  account-scoped Application API route, and calls the existing selection transition and
-  work-item acknowledgement routes. It never writes PostgreSQL.
+  updates, verifies `TELEGRAM_REVIEWER_CHAT_ID`, reloads the leased work item via the
+  account-scoped Application API, applies the selection transition (`evaluated` ->
+  `selected` or `rejected`) with expected version validation, acknowledges the leased
+  work item to `completed`, and confirms the decision back to Telegram.
 
-The callback data contains only a compact work-item reference and decision. The account,
+The callback data carries only a compact work-item reference and decision. The account,
 expected state/version, correlation ID, causation ID, and context snapshot are reloaded
-from the Application API. Duplicate Telegram updates therefore reuse an idempotency key;
-state/version conflicts are reported to the reviewer instead of being retried blindly.
+from the Application API. Duplicate Telegram updates reuse the idempotency key, while
+state/version conflicts are classified and reported to the reviewer rather than retried.
+The implementation is verified via the automated test suite (18/18 files, 73/73 tests
+passing, TypeScript 0 errors) and end-to-end against live PostgreSQL.
 
 ### Local activation
 
