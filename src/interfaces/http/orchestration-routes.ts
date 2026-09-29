@@ -86,7 +86,15 @@ export function registerOrchestrationRoutes(
     const body = requireObject(request.body, "body");
     const params = requireObject(request.params, "params");
     const accountId = requireUuid(params.accountId, "params.accountId");
-    const workItem = await commands.workItem.claimNext(routeContext(body, request.id, accountId));
+    const context = routeContext(body, request.id, accountId);
+    const consumerOrOperation =
+      body.consumerOrOperation === undefined
+        ? undefined
+        : requireNonEmptyString(body.consumerOrOperation, "body.consumerOrOperation");
+    const workItem =
+      consumerOrOperation === undefined
+        ? await commands.workItem.claimNext(context)
+        : await commands.workItem.claimNext(context, consumerOrOperation);
 
     return { workItem: workItem ?? null };
   });

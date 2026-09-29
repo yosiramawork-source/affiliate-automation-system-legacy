@@ -279,6 +279,7 @@ export async function evaluateSelectionCandidate(
     requiresHumanReview: isReviewRequired,
     reviewPayload: {
       approval: {
+        selection_state_version: 0,
         freshness: evaluation.freshness,
         negative_factors: evaluation.negativeFactors,
         offer: {

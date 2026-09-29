@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type {
   ApplicationDatabase,
@@ -152,5 +152,17 @@ describe("work-item dispatch", () => {
       exhausted: 1
     });
     expect(database.item).toMatchObject({ state: "exception", stateVersion: 4 });
+  });
+
+  it("passes an optional consumer filter into the atomic candidate query", async () => {
+    const database = new DispatchDatabase();
+    const query = vi.spyOn(database, "query");
+
+    await claimNextWorkItem(database, context, policy, "workflow.approval.SelectionReview");
+
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining("consumer_or_operation = $2"),
+      [accountId, "workflow.approval.SelectionReview"]
+    );
   });
 });

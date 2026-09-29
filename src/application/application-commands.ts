@@ -132,8 +132,10 @@ export function createApplicationCommands(
         transitionSelectionDecision(database, input)
     },
     workItem: {
-      claimNext: (context: Parameters<typeof claimNextWorkItem>[1]) =>
-        claimNextWorkItem(database, context, dispatchPolicy),
+      claimNext: (
+        context: Parameters<typeof claimNextWorkItem>[1],
+        consumerOrOperation?: Parameters<typeof claimNextWorkItem>[3]
+      ) => claimNextWorkItem(database, context, dispatchPolicy, consumerOrOperation),
       complete: (input: Parameters<typeof completeWorkItem>[1]) => completeWorkItem(database, input),
       fail: (input: Parameters<typeof failWorkItem>[1]) =>
         failWorkItem(database, input, workItemPolicy),

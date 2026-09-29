@@ -830,6 +830,7 @@ describe("F5-F8 application foundation", () => {
     expect(approvalPayload.body.approval).toMatchObject({
       product: { name: "Manual Product" },
       risk_and_eligibility: { eligibility: "eligible", riskLevel: "high" },
+      selection_state_version: 0,
       selection_score: 82.9
     });
     const creationAudit = database.activities.find(

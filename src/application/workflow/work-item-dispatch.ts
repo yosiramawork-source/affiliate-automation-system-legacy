@@ -79,17 +79,23 @@ function claimedWorkItem(row: ClaimableWorkItemRow): ClaimedWorkItem {
 export async function claimNextWorkItem(
   database: ApplicationDatabase,
   context: CommandContext,
-  policy: WorkItemDispatchPolicy
+  policy: WorkItemDispatchPolicy,
+  consumerOrOperation?: string
 ): Promise<ClaimedWorkItem | undefined> {
   return database.withTransaction(async (transaction) => {
     await ensureActiveAccount(transaction, context.accountId);
+    const consumerFilter =
+      consumerOrOperation === undefined ? "" : "AND consumer_or_operation = $2 ";
     const candidateResult = await transaction.query(
       "SELECT work_item_id::text AS work_item_id, aggregate_id::text AS aggregate_id, aggregate_type, " +
         "item_type, consumer_or_operation, payload, state, attempts, state_version::text AS state_version " +
         "FROM work_item WHERE account_id = $1 AND state IN ('pending', 'retry_scheduled') " +
-        "AND next_action_at <= CURRENT_TIMESTAMP ORDER BY priority DESC, next_action_at ASC, created_at ASC " +
+        "AND next_action_at <= CURRENT_TIMESTAMP " + consumerFilter +
+        "ORDER BY priority DESC, next_action_at ASC, created_at ASC " +
         "FOR UPDATE SKIP LOCKED LIMIT 1",
-      [context.accountId]
+      consumerOrOperation === undefined
+        ? [context.accountId]
+        : [context.accountId, consumerOrOperation]
     );
     const candidate = candidateResult.rows[0] as unknown as ClaimableWorkItemRow | undefined;
 

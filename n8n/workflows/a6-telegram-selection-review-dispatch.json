@@ -1,8 +1,5 @@
 {
   "name": "A6 Telegram Selection Review - Dispatcher",
-  "active": false,
-  "settings": {},
-  "versionId": "a6000000-0000-4000-8000-000000000001",
   "nodes": [
     {
       "parameters": {
@@ -15,35 +12,34 @@
           ]
         }
       },
-      "id": "a6000000-0000-4000-8000-000000000010",
+      "id": "11e1b1a9-cd34-4d7e-ad25-813750c56387",
       "name": "Every minute",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
       "position": [
-        240,
-        300
+        -1744,
+        224
       ]
     },
     {
       "parameters": {
-        "method": "GET",
         "url": "={{$env.N8N_API_BASE_URL + '/v1/orchestration/dispatchable-accounts?limit=20'}}",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "options": {}
       },
-      "id": "a6000000-0000-4000-8000-000000000011",
+      "id": "b2f872db-3fb4-4b55-bbfd-8155a4714499",
       "name": "List dispatchable accounts",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        460,
-        300
+        -1520,
+        224
       ],
       "credentials": {
         "httpHeaderAuth": {
-          "id": "REPLACE_WITH_N8N_CREDENTIAL_ID",
-          "name": "Affiliate Engine Internal API"
+          "id": "szFv6D3S17lXB9f9",
+          "name": "Header Auth account"
         }
       }
     },
@@ -51,64 +47,38 @@
       "parameters": {
         "jsCode": "const configuredAccount = String($env.TELEGRAM_REVIEW_ACCOUNT_ID || '').trim();\nconst accounts = Array.isArray($json.accounts) ? $json.accounts : [];\nreturn accounts.filter((entry) => entry && entry.accountId === configuredAccount).map((entry) => ({ json: { accountId: entry.accountId } }));"
       },
-      "id": "a6000000-0000-4000-8000-000000000012",
+      "id": "6c8539b5-6c98-4f72-9b59-a6a85c8c864b",
       "name": "Scope to configured review account",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        680,
-        300
+        -1296,
+        224
       ]
     },
     {
       "parameters": {
         "method": "POST",
-        "url": "={{$env.N8N_API_BASE_URL + '/v1/orchestration/accounts/' + $json.accountId + '/expired-lease-reclaims'}}",
+        "url": "={{$env.N8N_API_BASE_URL + '/v1/orchestration/accounts/' + $('Scope to configured review account').item.json.accountId + '/work-items/claims'}}",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{JSON.stringify({context:{accountId:$json.accountId,actorReference:'n8n',actorType:'automation',correlationId:$json.accountId,idempotencyKey:'a6-reclaim-' + $execution.id + '-' + $json.accountId,policyVersion:'a6-v1'}})}}",
+        "jsonBody": "={\n  \"consumerOrOperation\": \"workflow.approval.SelectionReview\",\n  \"context\": {\n    \"accountId\": \"{{ $('Scope to configured review account').item.json.accountId }}\",\n    \"actorReference\": \"n8n\",\n    \"actorType\": \"automation\",\n    \"correlationId\": \"{{ $('Scope to configured review account').item.json.accountId }}\",\n    \"idempotencyKey\": \"{{ 'a6-claim-' + $execution.id + '-' + $('Scope to configured review account').item.json.accountId }}\",\n    \"policyVersion\": \"a6-v1\"\n  }\n}",
         "options": {}
       },
-      "id": "a6000000-0000-4000-8000-000000000013",
-      "name": "Reclaim expired leases",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [
-        900,
-        300
-      ],
-      "credentials": {
-        "httpHeaderAuth": {
-          "id": "REPLACE_WITH_N8N_CREDENTIAL_ID",
-          "name": "Affiliate Engine Internal API"
-        }
-      }
-    },
-    {
-      "parameters": {
-        "method": "POST",
-        "url": "={{$env.N8N_API_BASE_URL + '/v1/orchestration/accounts/' + $json.accountId + '/work-items/claims'}}",
-        "authentication": "genericCredentialType",
-        "genericAuthType": "httpHeaderAuth",
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{JSON.stringify({context:{accountId:$json.accountId,actorReference:'n8n',actorType:'automation',correlationId:$json.accountId,idempotencyKey:'a6-claim-' + $execution.id + '-' + $json.accountId,policyVersion:'a6-v1'}})}}",
-        "options": {}
-      },
-      "id": "a6000000-0000-4000-8000-000000000014",
+      "id": "20c53985-9f8e-4e37-b6fc-478d74931610",
       "name": "Claim one work item",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1120,
-        300
+        -864,
+        224
       ],
       "credentials": {
         "httpHeaderAuth": {
-          "id": "REPLACE_WITH_N8N_CREDENTIAL_ID",
-          "name": "Affiliate Engine Internal API"
+          "id": "szFv6D3S17lXB9f9",
+          "name": "Header Auth account"
         }
       }
     },
@@ -118,7 +88,8 @@
           "options": {
             "caseSensitive": true,
             "leftValue": "",
-            "typeValidation": "strict"
+            "typeValidation": "strict",
+            "version": 1
           },
           "conditions": [
             {
@@ -131,81 +102,194 @@
             }
           ],
           "combinator": "and"
-        }
+        },
+        "options": {}
       },
-      "id": "a6000000-0000-4000-8000-000000000015",
+      "id": "311eaf20-a01b-4242-a853-eb50c1d47741",
       "name": "Is selection review",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        1340,
-        300
+        -640,
+        224
       ]
     },
     {
       "parameters": {
-        "jsCode": "const workItem = $json.workItem;\nconst approval = workItem.payload && workItem.payload.approval ? workItem.payload.approval : {};\nconst accountId = String($env.TELEGRAM_REVIEW_ACCOUNT_ID || '');\nconst text = ['Selection review required', 'Account: ' + accountId, 'Selection: ' + workItem.aggregateId, 'Product: ' + ((approval.product && approval.product.name) || 'unknown'), 'Offer: ' + ((approval.offer && (approval.offer.merchant_or_program || approval.offer.offer_id)) || 'unknown'), 'Score: ' + (approval.selection_score ?? 'unavailable'), 'Risk: ' + ((approval.risk_and_eligibility && approval.risk_and_eligibility.risk_level) || 'review in API'), '', 'Choose an action:'].join('\\n');\nreturn [{json:{accountId, workItemId:workItem.workItemId, text, replyMarkup:JSON.stringify({inline_keyboard:[[{text:'Approve',callback_data:'a|' + workItem.workItemId + '|selected'},{text:'Reject',callback_data:'a|' + workItem.workItemId + '|rejected'}]]})}}];"
+        "jsCode": "const workItem = $json.workItem;\nconst payloadEnvelope = workItem.payload || {};\nconst payload = payloadEnvelope.body && typeof payloadEnvelope.body === 'object' ? payloadEnvelope.body : payloadEnvelope;\nconst approval = payload.approval && typeof payload.approval === 'object' ? payload.approval : {};\nconst accountId = String($env.TELEGRAM_REVIEW_ACCOUNT_ID || '');\nconst text = ['Selection review required', 'Account: ' + accountId, 'Selection: ' + workItem.aggregateId, 'Product: ' + ((approval.product && approval.product.name) || 'unknown'), 'Offer: ' + ((approval.offer && (approval.offer.merchant_or_program || approval.offer.offer_id)) || 'unknown'), 'Score: ' + (approval.selection_score ?? 'unavailable'), 'Risk: ' + ((approval.risk_and_eligibility && approval.risk_and_eligibility.risk_level) || 'review in API'), '', 'Choose an action:'].join('\\n');\nreturn [{json:{accountId, workItemId:workItem.workItemId, text, replyMarkup:JSON.stringify({inline_keyboard:[[{text:'Approve',callback_data:'a|' + workItem.workItemId + '|selected'},{text:'Reject',callback_data:'a|' + workItem.workItemId + '|rejected'}]]})}}];"
       },
-      "id": "a6000000-0000-4000-8000-000000000016",
+      "id": "b846d21d-6d68-4741-b498-469f6e6b0399",
       "name": "Prepare reviewer message",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1560,
-        220
+        -416,
+        144
       ]
     },
     {
       "parameters": {
-        "resource": "message",
-        "operation": "sendMessage",
         "chatId": "={{$env.TELEGRAM_REVIEWER_CHAT_ID}}",
         "text": "={{$json.text}}",
-        "additionalFields": {
-          "replyMarkup": "={{$json.replyMarkup}}"
-        }
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "approve",
+                    "additionalFields": {
+                      "callback_data": "={{'a|' + $json.workItemId + '|selected'}}"
+                    }
+                  },
+                  {
+                    "text": "reject",
+                    "additionalFields": {
+                      "callback_data": "={{'a|' + $json.workItemId + '|rejected'}}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {}
       },
-      "id": "a6000000-0000-4000-8000-000000000017",
+      "id": "436df893-d2eb-488b-b459-701d5048dd84",
       "name": "Send Telegram review request",
       "type": "n8n-nodes-base.telegram",
       "typeVersion": 1.2,
       "position": [
-        1780,
-        220
+        -192,
+        144
       ],
+      "webhookId": "97b5cb69-7d8f-498b-9f14-d42a416475f9",
       "credentials": {
         "telegramApi": {
-          "id": "REPLACE_WITH_N8N_TELEGRAM_CREDENTIAL_ID",
-          "name": "Affiliate Telegram Bot"
+          "id": "H3yGOHFOMBGYsjhx",
+          "name": "Telegram account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.N8N_API_BASE_URL + '/v1/orchestration/accounts/' + $json.accountId + '/expired-lease-reclaims'}}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"context\": {\n    \"accountId\": \"{{ $json.accountId }}\",\n    \"actorReference\": \"n8n\",\n    \"actorType\": \"automation\",\n    \"correlationId\": \"{{ $json.accountId }}\",\n    \"idempotencyKey\": \"{{ 'a6-reclaim-' + $execution.id + '-' + $json.accountId }}\",\n    \"policyVersion\": \"a6-v1\"\n  }\n}",
+        "options": {}
+      },
+      "id": "5cb7c519-6e69-4872-b0f1-6a3a5d86754c",
+      "name": "Reclaim expired leases1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -1056,
+        208
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "szFv6D3S17lXB9f9",
+          "name": "Header Auth account"
         }
       }
     }
   ],
+  "pinData": {},
   "connections": {
     "Every minute": {
-      "main": [[{"node":"List dispatchable accounts","type":"main","index":0}]]
+      "main": [
+        [
+          {
+            "node": "List dispatchable accounts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "List dispatchable accounts": {
-      "main": [[{"node":"Scope to configured review account","type":"main","index":0}]]
+      "main": [
+        [
+          {
+            "node": "Scope to configured review account",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "Scope to configured review account": {
-      "main": [[{"node":"Reclaim expired leases","type":"main","index":0}]]
-    },
-    "Reclaim expired leases": {
-      "main": [[{"node":"Claim one work item","type":"main","index":0}]]
+      "main": [
+        [
+          {
+            "node": "Reclaim expired leases1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "Claim one work item": {
-      "main": [[{"node":"Is selection review","type":"main","index":0}]]
+      "main": [
+        [
+          {
+            "node": "Is selection review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "Is selection review": {
-      "main": [[{"node":"Prepare reviewer message","type":"main","index":0}],[]]
+      "main": [
+        [
+          {
+            "node": "Prepare reviewer message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
     },
     "Prepare reviewer message": {
-      "main": [[{"node":"Send Telegram review request","type":"main","index":0}]]
+      "main": [
+        [
+          {
+            "node": "Send Telegram review request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reclaim expired leases1": {
+      "main": [
+        [
+          {
+            "node": "Claim one work item",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
-  "pinData": {},
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "13e61f46-d0e2-4ad1-b2db-b98a9b07226d",
   "meta": {
-    "templateCredsSetupCompleted": false
-  }
+    "instanceId": "a45db689835c711750dda0cdfcd36b72cdf0e934f7d358d416b6b3a0400c3155"
+  },
+  "nodeGroups": [],
+  "id": "iTPxnhcXz006EeyU",
+  "tags": []
 }

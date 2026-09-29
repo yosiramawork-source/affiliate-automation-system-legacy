@@ -86,6 +86,43 @@ describe("orchestration routes", () => {
     expect(claimNext).not.toHaveBeenCalled();
   });
 
+  it("forwards an explicit consumer filter to the claim boundary", async () => {
+    const claimNext = vi.fn(async () => undefined);
+    const commands = {
+      workItem: {
+        claimNext,
+        fail: vi.fn(),
+        reclaimExpired: vi.fn()
+      }
+    } as unknown as ApplicationCommands;
+    const database = { query: vi.fn() } as unknown as ApplicationDatabase;
+    const app = buildApp(loadRuntimeConfig({ NODE_ENV: "test" }));
+    applications.push(app);
+    registerOrchestrationRoutes(app, commands, database, access);
+
+    const response = await app.inject({
+      headers: { authorization: "Bearer test-internal-token" },
+      method: "POST",
+      url: "/v1/orchestration/accounts/" + accountId + "/work-items/claims",
+      payload: {
+        consumerOrOperation: "workflow.approval.SelectionReview",
+        context: {
+          accountId,
+          actorType: "automation",
+          correlationId,
+          idempotencyKey: "claim-selection-review-1",
+          policyVersion: "policy-v1"
+        }
+      }
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(claimNext).toHaveBeenCalledWith(
+      expect.objectContaining({ accountId }),
+      "workflow.approval.SelectionReview"
+    );
+  });
+
   it("reads a work item only through the explicit account boundary", async () => {
     const workItemId = "00000000-0000-4000-8000-000000000004";
     const database = {

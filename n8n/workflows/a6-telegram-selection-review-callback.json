@@ -1,27 +1,26 @@
 {
   "name": "A6 Telegram Selection Review - Callback",
-  "active": false,
-  "settings": {},
-  "versionId": "a6000000-0000-4000-8000-000000000002",
   "nodes": [
     {
       "parameters": {
         "updates": [
           "callback_query"
-        ]
+        ],
+        "additionalFields": {}
       },
-      "id": "a6000000-0000-4000-8000-000000000020",
+      "id": "701da53b-d094-4d11-a4ec-7d3ce013298c",
       "name": "Telegram callback trigger",
       "type": "n8n-nodes-base.telegramTrigger",
       "typeVersion": 1.2,
       "position": [
-        240,
-        300
+        -1536,
+        80
       ],
+      "webhookId": "a7940b01-adc7-4419-9031-33da1d76a739",
       "credentials": {
         "telegramApi": {
-          "id": "REPLACE_WITH_N8N_TELEGRAM_CREDENTIAL_ID",
-          "name": "Affiliate Telegram Bot"
+          "id": "H3yGOHFOMBGYsjhx",
+          "name": "Telegram account 2"
         }
       }
     },
@@ -29,55 +28,52 @@
       "parameters": {
         "jsCode": "const callback = $json.callback_query;\nif (!callback || !callback.data || !callback.message || !callback.message.chat) throw new Error('Unsupported Telegram update.');\nconst chatId = String(callback.message.chat.id);\nconst allowed = String($env.TELEGRAM_REVIEWER_CHAT_ID || '').split(',').map((value) => value.trim()).filter(Boolean);\nif (!allowed.includes(chatId)) throw new Error('Telegram reviewer is not allowlisted.');\nconst parts = String(callback.data).split('|');\nif (parts.length !== 3 || parts[0] !== 'a' || !['selected','rejected'].includes(parts[2])) throw new Error('Unsupported review callback.');\nconst accountId = String($env.TELEGRAM_REVIEW_ACCOUNT_ID || '').trim();\nif (!accountId) throw new Error('TELEGRAM_REVIEW_ACCOUNT_ID is not configured.');\nreturn [{json:{accountId, callbackQueryId:String(callback.id), chatId, decision:parts[2], updateId:String($json.update_id || callback.id), workItemId:parts[1]}}];"
       },
-      "id": "a6000000-0000-4000-8000-000000000021",
+      "id": "55da98ec-7308-4bfc-ab29-9ab94705bea0",
       "name": "Validate reviewer callback",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        460,
-        300
+        -1328,
+        80
       ]
     },
     {
       "parameters": {
-        "method": "GET",
         "url": "={{$env.N8N_API_BASE_URL + '/v1/orchestration/accounts/' + $json.accountId + '/work-items/' + $json.workItemId}}",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "options": {
           "response": {
-            "response": {
-              "responsePropertyName": "workItemResponse"
-            }
+            "response": {}
           }
         }
       },
-      "id": "a6000000-0000-4000-8000-000000000022",
+      "id": "1c46063e-1ba3-4336-b782-9b9409769e94",
       "name": "Read claimed work item",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        680,
-        300
+        -1104,
+        80
       ],
       "credentials": {
         "httpHeaderAuth": {
-          "id": "REPLACE_WITH_N8N_CREDENTIAL_ID",
-          "name": "Affiliate Engine Internal API"
+          "id": "szFv6D3S17lXB9f9",
+          "name": "Header Auth account"
         }
       }
     },
     {
       "parameters": {
-        "jsCode": "const response = $json.workItemResponse || $json;\nconst workItem = response.workItem;\nif (!workItem || workItem.state !== 'leased') throw new Error('This review work item is no longer leased.');\nconst payload = workItem.payload || {};\nconst snapshot = payload.context_snapshot_reference;\nif (typeof snapshot !== 'string' || snapshot.length === 0) throw new Error('Review work item has no context snapshot reference.');\nconst reviewerReference = 'telegram:' + $json.chatId;\nconst context = {accountId:$json.accountId,actorReference:reviewerReference,actorType:'human',causationId:workItem.causationId,correlationId:workItem.correlationId,idempotencyKey:'telegram-review-' + $json.updateId,policyVersion:'a6-v1'};\nreturn [{json:{...$json, workItem, transitionBody:JSON.stringify({context,contextSnapshotReference:snapshot,expectedState:'evaluated',expectedVersion:workItem.stateVersion,reasonCode:'telegram_reviewer',reviewerReference,selectionId:workItem.aggregateId,targetState:$json.decision}),ackBody:JSON.stringify({context:{...context,idempotencyKey:'telegram-ack-' + $json.updateId},expectedState:'leased',expectedVersion:workItem.stateVersion,reasonCode:'telegram_selection_review',workItemId:workItem.workItemId}),successText:'Selection ' + $json.decision + ' recorded for ' + workItem.aggregateId + '.',duplicateText:'This Telegram review update was already processed or the work item changed.'}}];"
+        "jsCode": "const response = $json.workItemResponse || $json;\nconst workItem = response.workItem;\n\nif (!workItem || workItem.state !== 'leased') {\n  throw new Error('This review work item is no longer leased.');\n}\n\nconst payloadEnvelope = workItem.payload || {};\n\nconst payload =\n  payloadEnvelope.body && typeof payloadEnvelope.body === 'object'\n    ? payloadEnvelope.body\n    : payloadEnvelope;\n\nconst snapshot = payload.context_snapshot_reference;\n\nif (typeof snapshot !== 'string' || snapshot.length === 0) {\n  throw new Error('Review work item has no context snapshot reference.');\n}\n\nconst selectionStateVersion =\n  payload.approval && payload.approval.selection_state_version;\n\nif (!Number.isInteger(selectionStateVersion) || selectionStateVersion < 0) {\n  throw new Error('Review work item has no selection state version.');\n}\n\n// Ambil context callback secara eksplisit dari node yang memang memilikinya.\nconst callback = $('Validate reviewer callback').item.json;\n\nconst reviewerReference = 'telegram:' + callback.chatId;\n\nconst context = {\n  accountId: callback.accountId,\n  actorReference: reviewerReference,\n  actorType: 'human',\n  causationId: workItem.causationId,\n  correlationId: workItem.correlationId,\n  idempotencyKey: 'telegram-review-' + callback.updateId,\n  policyVersion: 'a6-v1',\n};\n\nreturn [\n  {\n    json: {\n      ...callback,\n      workItem,\n\n      transitionBody: JSON.stringify({\n        context,\n        contextSnapshotReference: snapshot,\n        expectedState: 'evaluated',\n        expectedVersion: selectionStateVersion,\n        reasonCode: 'telegram_reviewer',\n        reviewerReference,\n        selectionId: workItem.aggregateId,\n        targetState: callback.decision,\n      }),\n\n      ackBody: {\n        context: {\n          ...context,\n          idempotencyKey: 'telegram-ack-' + callback.updateId,\n        },\n        expectedState: 'leased',\n        expectedVersion: workItem.stateVersion,\n        reasonCode: 'telegram_selection_review',\n        workItemId: workItem.workItemId,\n      },\n\n      successText:\n        'Selection ' +\n        callback.decision +\n        ' recorded for ' +\n        workItem.aggregateId +\n        '.',\n\n      duplicateText:\n        'This Telegram review update was already processed or the work item changed.',\n    },\n  },\n];"
       },
-      "id": "a6000000-0000-4000-8000-000000000023",
+      "id": "76dfbfa9-a2b7-4e20-ad34-5763b09c54f2",
       "name": "Build transition context",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        900,
-        300
+        -880,
+        80
       ]
     },
     {
@@ -92,39 +88,38 @@
         "options": {
           "response": {
             "response": {
-              "responsePropertyName": "transitionResponse",
               "neverError": true
             }
           }
         }
       },
-      "onError": "continueRegularOutput",
-      "id": "a6000000-0000-4000-8000-000000000024",
+      "id": "5d581016-5332-4146-b0a2-37ada3fe7c2f",
       "name": "Apply selection transition",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1120,
-        300
+        -656,
+        80
       ],
       "credentials": {
         "httpHeaderAuth": {
-          "id": "REPLACE_WITH_N8N_CREDENTIAL_ID",
-          "name": "Affiliate Engine Internal API"
+          "id": "szFv6D3S17lXB9f9",
+          "name": "Header Auth account"
         }
-      }
+      },
+      "onError": "continueRegularOutput"
     },
     {
       "parameters": {
-        "jsCode": "const result = $json.transitionResponse || {};\nconst errorCode = result.error && result.error.code;\nif (errorCode) return [{json:{...$json, reviewStatus:'duplicate_or_conflict', reviewerText:$json.duplicateText}}];\nreturn [{json:{...$json, reviewStatus:'transitioned'}}];"
+        "jsCode": "const result = $json;\nconst context = $('Build transition context').item.json;\n\nconst errorCode = result.body?.error?.code || result.error?.code;\n\nif (errorCode) {\n  return [\n    {\n      json: {\n        ...context,\n        transitionResponse: result,\n        reviewStatus: 'duplicate_or_conflict',\n        reviewerText: context.duplicateText,\n      },\n    },\n  ];\n}\n\nreturn [\n  {\n    json: {\n      ...context,\n      transitionResponse: result,\n      reviewStatus: 'transitioned',\n    },\n  },\n];"
       },
-      "id": "a6000000-0000-4000-8000-000000000025",
+      "id": "d52c6015-d6b7-4b82-ad39-7176ae5a7cdb",
       "name": "Classify transition result",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1340,
-        300
+        -448,
+        80
       ]
     },
     {
@@ -133,7 +128,8 @@
           "options": {
             "caseSensitive": true,
             "leftValue": "",
-            "typeValidation": "strict"
+            "typeValidation": "strict",
+            "version": 1
           },
           "conditions": [
             {
@@ -146,15 +142,16 @@
             }
           ],
           "combinator": "and"
-        }
+        },
+        "options": {}
       },
-      "id": "a6000000-0000-4000-8000-000000000026",
+      "id": "18d2a329-a05e-49c6-b6c0-24be89d7d4f7",
       "name": "Transition succeeded",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        1560,
-        300
+        -224,
+        80
       ]
     },
     {
@@ -168,94 +165,174 @@
         "jsonBody": "={{$json.ackBody}}",
         "options": {}
       },
-      "id": "a6000000-0000-4000-8000-000000000027",
+      "id": "58c895f3-7705-4db2-82d4-9307feb61c43",
       "name": "Acknowledge leased work item",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1780,
-        220
+        0,
+        0
       ],
       "credentials": {
         "httpHeaderAuth": {
-          "id": "REPLACE_WITH_N8N_CREDENTIAL_ID",
-          "name": "Affiliate Engine Internal API"
+          "id": "szFv6D3S17lXB9f9",
+          "name": "Header Auth account"
         }
       }
     },
     {
       "parameters": {
-        "resource": "message",
-        "operation": "sendMessage",
-        "chatId": "={{$json.chatId}}",
-        "text": "={{$json.successText}}"
+        "chatId": "={{$('Classify transition result').item.json.chatId}}",
+        "text": "={{$('Classify transition result').item.json.successText}}",
+        "additionalFields": {}
       },
-      "id": "a6000000-0000-4000-8000-000000000028",
+      "id": "746db7ba-ddfa-4aef-bdca-5692faf9b112",
       "name": "Confirm review to Telegram",
       "type": "n8n-nodes-base.telegram",
       "typeVersion": 1.2,
       "position": [
-        2000,
-        220
+        224,
+        0
       ],
+      "webhookId": "5e37bfb8-bd63-4292-a0b5-04e8a5d6a988",
       "credentials": {
         "telegramApi": {
-          "id": "REPLACE_WITH_N8N_TELEGRAM_CREDENTIAL_ID",
-          "name": "Affiliate Telegram Bot"
+          "id": "H3yGOHFOMBGYsjhx",
+          "name": "Telegram account 2"
         }
       }
     },
     {
       "parameters": {
-        "resource": "message",
-        "operation": "sendMessage",
         "chatId": "={{$json.chatId}}",
-        "text": "={{$json.reviewerText}}"
+        "text": "={{$json.reviewerText}}",
+        "additionalFields": {}
       },
-      "id": "a6000000-0000-4000-8000-000000000029",
+      "id": "7b1b5f63-b3f6-4da7-841f-2f988baff380",
       "name": "Explain duplicate review",
       "type": "n8n-nodes-base.telegram",
       "typeVersion": 1.2,
       "position": [
-        1780,
-        400
+        0,
+        192
       ],
+      "webhookId": "a34967e7-2a24-4f58-b8fb-d5341d33d498",
       "credentials": {
         "telegramApi": {
-          "id": "REPLACE_WITH_N8N_TELEGRAM_CREDENTIAL_ID",
-          "name": "Affiliate Telegram Bot"
+          "id": "H3yGOHFOMBGYsjhx",
+          "name": "Telegram account 2"
         }
       }
     }
   ],
+  "pinData": {},
   "connections": {
     "Telegram callback trigger": {
-      "main": [[{"node":"Validate reviewer callback","type":"main","index":0}]]
+      "main": [
+        [
+          {
+            "node": "Validate reviewer callback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "Validate reviewer callback": {
-      "main": [[{"node":"Read claimed work item","type":"main","index":0}]]
+      "main": [
+        [
+          {
+            "node": "Read claimed work item",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "Read claimed work item": {
-      "main": [[{"node":"Build transition context","type":"main","index":0}]]
+      "main": [
+        [
+          {
+            "node": "Build transition context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "Build transition context": {
-      "main": [[{"node":"Apply selection transition","type":"main","index":0}]]
+      "main": [
+        [
+          {
+            "node": "Apply selection transition",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "Apply selection transition": {
-      "main": [[{"node":"Classify transition result","type":"main","index":0}]]
+      "main": [
+        [
+          {
+            "node": "Classify transition result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "Classify transition result": {
-      "main": [[{"node":"Transition succeeded","type":"main","index":0}]]
+      "main": [
+        [
+          {
+            "node": "Transition succeeded",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "Transition succeeded": {
-      "main": [[{"node":"Acknowledge leased work item","type":"main","index":0}], [{"node":"Explain duplicate review","type":"main","index":0}]]
+      "main": [
+        [
+          {
+            "node": "Acknowledge leased work item",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Explain duplicate review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "Acknowledge leased work item": {
-      "main": [[{"node":"Confirm review to Telegram","type":"main","index":0}]]
+      "main": [
+        [
+          {
+            "node": "Confirm review to Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
-  "pinData": {},
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "16c79a7f-64bc-43e9-bf90-661a6214ed27",
   "meta": {
-    "templateCredsSetupCompleted": false
-  }
+    "instanceId": "a45db689835c711750dda0cdfcd36b72cdf0e934f7d358d416b6b3a0400c3155"
+  },
+  "nodeGroups": [],
+  "id": "vQ3kKLzgXYvU5LuG",
+  "tags": []
 }
