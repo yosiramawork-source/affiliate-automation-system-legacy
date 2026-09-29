@@ -211,6 +211,11 @@ confirmation before any TikTok action. The protected internal routes are
 `POST /v1/commands/content-packages` and
 `POST /v1/commands/content-versions/:contentVersionId/production-results`.
 
+Both commands are operationally verified: a content package from a selected decision
+produces an immutable script version (`ready_for_production`), and recording production
+creates a second immutable version (`awaiting_publish_policy_review`) with a validated
+asset manifest, audit trail, and durable handoff/work items.
+
 ## F13 human-gated assisted publishing
 
 F13 adds a versioned, human review boundary between production and publishing. An
