@@ -276,8 +276,8 @@ activation details.
 F15 implements a narrow, rule-based learning layer. A derived ratio is reproducible
 only from two observed metrics in the same account, publication, and measurement window;
 its confidence reports evidence completeness from attribution quality, not a prediction
-of business outcome. The durable chain is derived metric+�u���R descriptive pattern �w^~)�v
-unvalidated hypothesis+�u���R descriptive recommendation. Pattern and recommendation are
+of business outcome. The durable chain is derived metric -> descriptive pattern ->
+unvalidated hypothesis -> descriptive recommendation. Pattern and recommendation are
 explicitly non-causal; a hypothesis never establishes causation. None can alter
 selection, content, publishing, or policy by itself.
 
@@ -286,6 +286,11 @@ requires review evidence and a future expiry date, is versioned/audited, and emi
 `LearningApproved`; rejection emits no learning handoff. No ML model, optimizer, or
 automatic business-policy change is included. The protected endpoints are under
 `/v1/commands/learning/...`.
+
+Operationally verified end-to-end: the learning chain successfully derives a metric from
+performance observations, chains it through pattern and hypothesis, creates a 
+recommendation, and requires human approval to become an `active` `validated_rule`. 
+All evidence references are fully preserved.
 
 ## Available commands
 
