@@ -72,6 +72,7 @@ export interface RunPipelineInput {
   phase?: "prepare" | "finalize" | "full";
   externalVideoPath?: string;
   preparedPackagePath?: string;
+  requireRealVisuals?: boolean;
 }
 
 export class ProductionPipeline {
@@ -210,7 +211,8 @@ export class ProductionPipeline {
     // 4. Asset gathering with provenance
     const assets: AssetEntry[] = await this.assetGatherer.gatherProductAssets({
       product_name: input.productName,
-      image_urls: input.imageUrls || []
+      image_urls: input.imageUrls || [],
+      require_real_visuals: input.requireRealVisuals
     });
 
     // 5. Build FlowProductionPackage
@@ -300,7 +302,8 @@ export class ProductionPipeline {
       if (assets.length === 0) {
         assets = await this.assetGatherer.gatherProductAssets({
           product_name: input.productName,
-          image_urls: input.imageUrls || []
+          image_urls: input.imageUrls || [],
+          require_real_visuals: input.requireRealVisuals
         });
       }
     }
@@ -502,7 +505,8 @@ export class ProductionPipeline {
     // 4. Asset gathering with provenance
     const assets: AssetEntry[] = await this.assetGatherer.gatherProductAssets({
       product_name: input.productName,
-      image_urls: input.imageUrls || []
+      image_urls: input.imageUrls || [],
+      require_real_visuals: input.requireRealVisuals
     });
 
     // 4b. Video generation for AUTO_AI mode with dynamic runtime fallback

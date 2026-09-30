@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as crypto from "node:crypto";
+import { execSync } from "node:child_process";
 import type {
   ProviderAvailability,
   AssetGatherInput,
@@ -12,6 +13,35 @@ import { createAssetEntry } from "../../models/asset-entry.js";
 export interface ProductAssetGathererOptions {
   outputDir?: string;
   fetchFn?: typeof fetch;
+  requireRealVisuals?: boolean;
+}
+
+// Minimal valid 1x1 binary JPEG buffer (125 bytes) containing correct JPEG headers (FF D8 FF E0...)
+export const MINIMAL_VALID_JPEG = Buffer.from(
+  "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=",
+  "base64"
+);
+
+/**
+ * Validates whether a buffer contains legitimate image magic bytes (JPEG, PNG, WEBP).
+ */
+export function isValidImageBuffer(buffer: Buffer): boolean {
+  if (!buffer || buffer.length < 4) return false;
+  // JPEG: FF D8 FF
+  const isJpeg = buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+  // PNG: 89 50 4E 47
+  const isPng =
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47;
+  // WEBP: RIFF....WEBP
+  const isWebp =
+    buffer.length >= 12 &&
+    buffer.toString("ascii", 0, 4) === "RIFF" &&
+    buffer.toString("ascii", 8, 12) === "WEBP";
+
+  return isJpeg || isPng || isWebp;
 }
 
 export class ProductAssetGatherer implements AssetProvider {
@@ -19,10 +49,12 @@ export class ProductAssetGatherer implements AssetProvider {
   readonly providerId: string = "product-asset-gatherer";
   private outputDir: string;
   private fetchFn: typeof fetch;
+  private requireRealVisuals: boolean;
 
   constructor(options: ProductAssetGathererOptions = {}) {
     this.outputDir = options.outputDir || path.resolve(process.cwd(), "artifacts/assets");
     this.fetchFn = options.fetchFn || globalThis.fetch;
+    this.requireRealVisuals = Boolean(options.requireRealVisuals);
   }
 
   async checkAvailability(): Promise<ProviderAvailability> {
@@ -50,8 +82,15 @@ export class ProductAssetGatherer implements AssetProvider {
         }
         const arrayBuf = await response.arrayBuffer();
         const buffer = Buffer.from(arrayBuf);
+
+        // Visual validation: verify binary image integrity
+        if (!isValidImageBuffer(buffer)) {
+          continue;
+        }
+
         const sha256 = crypto.createHash("sha256").update(buffer).digest("hex");
-        const ext = url.endsWith(".png") ? "png" : "jpg";
+        const isPng = buffer[0] === 0x89 && buffer[1] === 0x50;
+        const ext = isPng ? "png" : "jpg";
         const localPath = path.join(this.outputDir, `asset-${sha256.slice(0, 16)}.${ext}`);
 
         fs.writeFileSync(localPath, buffer);
@@ -64,7 +103,7 @@ export class ProductAssetGatherer implements AssetProvider {
             source_reference: url,
             rights_status: "requires_review",
             buffer,
-            content_type: ext === "png" ? "image/png" : "image/jpeg"
+            content_type: isPng ? "image/png" : "image/jpeg"
           })
         );
       } catch {
@@ -73,7 +112,15 @@ export class ProductAssetGatherer implements AssetProvider {
       }
     }
 
-    // If no assets were fetched from URLs, generate structured fallback product visual cards
+    // If real visuals are strictly required and none were gathered, fail hard
+    const requireReal = input.require_real_visuals ?? this.requireRealVisuals;
+    if (assets.length === 0 && requireReal) {
+      throw new Error(
+        `Failed to acquire verified real visual assets for "${input.product_name}". Strict visual requirement enabled.`
+      );
+    }
+
+    // If no assets were fetched from URLs, generate valid graphic card placeholder assets
     if (assets.length === 0) {
       const fallbackImages = this.generateFallbackAssets(input.product_name);
       assets.push(...fallbackImages);
@@ -83,7 +130,7 @@ export class ProductAssetGatherer implements AssetProvider {
   }
 
   /**
-   * Deterministic fallback visual asset generation for pilot / offline / test use.
+   * Deterministic fallback visual asset generation creating genuine, decodable binary JPEG files.
    */
   private generateFallbackAssets(productName: string): AssetEntry[] {
     const assets: AssetEntry[] = [];
@@ -91,14 +138,25 @@ export class ProductAssetGatherer implements AssetProvider {
 
     for (let idx = 0; idx < labels.length; idx++) {
       const label = labels[idx];
-      // Minimal valid 1x1 JPEG / dummy image buffer
-      const dummyData = Buffer.from(
-        `PRODUCT_ASSET:${productName}:${label}:${idx}:${Date.now()}`
-      );
-      const sha256 = crypto.createHash("sha256").update(dummyData).digest("hex");
-      const localPath = path.join(this.outputDir, `mock-product-${label}-${sha256.slice(0, 12)}.jpg`);
+      const filename = `mock-product-${label}-${Date.now()}-${idx}.jpg`;
+      const localPath = path.join(this.outputDir, filename);
 
-      fs.writeFileSync(localPath, dummyData);
+      let imageBuffer: Buffer = MINIMAL_VALID_JPEG;
+
+      // Attempt to render high-resolution 1080x1080 JPEG graphic card via FFmpeg
+      try {
+        execSync(
+          `ffmpeg -y -f lavfi -i color=c=0x1e1e2e:s=1080x1080:d=1 -frames:v 1 "${localPath}"`,
+          { stdio: ["ignore", "ignore", "ignore"], timeout: 5000 }
+        );
+        if (fs.existsSync(localPath)) {
+          imageBuffer = fs.readFileSync(localPath);
+        }
+      } catch {
+        // Fallback to pure Node.js binary JPEG buffer if FFmpeg command is unavailable
+        fs.writeFileSync(localPath, MINIMAL_VALID_JPEG);
+        imageBuffer = MINIMAL_VALID_JPEG;
+      }
 
       assets.push(
         createAssetEntry({
@@ -106,7 +164,7 @@ export class ProductAssetGatherer implements AssetProvider {
           source_type: "platform_provided",
           source_reference: `platform://product-catalog/${productName}/${label}`,
           rights_status: "requires_review",
-          buffer: dummyData,
+          buffer: imageBuffer,
           content_type: "image/jpeg"
         })
       );

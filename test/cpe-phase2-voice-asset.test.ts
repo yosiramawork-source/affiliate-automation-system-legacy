@@ -1,7 +1,10 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import * as fs from "node:fs";
 import { OpenAITTSAdapter } from "../cpe/src/adapters/voice/openai-tts-adapter.js";
-import { ProductAssetGatherer } from "../cpe/src/adapters/asset/product-asset-gatherer.js";
+import {
+  ProductAssetGatherer,
+  isValidImageBuffer
+} from "../cpe/src/adapters/asset/product-asset-gatherer.js";
 import {
   createAssetEntry,
   validateAssetProvenance
@@ -105,8 +108,75 @@ describe("CPE Phase 2: Product Asset Gatherer", () => {
       expect(asset.source_type).toBe("platform_provided");
       expect(asset.rights_status).toBe("requires_review");
       expect(asset.sha256).toHaveLength(64);
-      expect(asset.byte_size).toBeGreaterThan(0);
+      expect(asset.byte_size).toBeGreaterThan(100);
       expect(fs.existsSync(asset.asset_ref)).toBe(true);
+
+      // Verify that generated assets have genuine, valid binary JPEG magic bytes
+      const fileBytes = fs.readFileSync(asset.asset_ref);
+      expect(isValidImageBuffer(fileBytes)).toBe(true);
+      expect(fileBytes[0]).toBe(0xff);
+      expect(fileBytes[1]).toBe(0xd8);
+      expect(fileBytes[2]).toBe(0xff);
     }
+  });
+
+  it("throws descriptive error when require_real_visuals is enabled and no valid URLs are provided", async () => {
+    const gatherer = new ProductAssetGatherer({ requireRealVisuals: true });
+    await expect(
+      gatherer.gatherProductAssets({
+        product_name: "ULANZI MT-44",
+        image_urls: []
+      })
+    ).rejects.toThrow(/Failed to acquire verified real visual assets/);
+  });
+
+  it("filters out corrupt non-image network responses", async () => {
+    const corruptBuffer = Buffer.from("Corrupt HTML error response 404");
+    const fakeFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      arrayBuffer: async () => new Uint8Array(corruptBuffer).buffer
+    });
+
+    const gatherer = new ProductAssetGatherer({
+      fetchFn: fakeFetch as unknown as typeof fetch
+    });
+
+    const assets = await gatherer.gatherProductAssets({
+      product_name: "ULANZI MT-44",
+      image_urls: ["https://example.com/fake-corrupt.jpg"]
+    });
+
+    // Since the network asset was corrupt, gatherer falls back to valid graphic cards
+    expect(assets.length).toBe(3);
+    for (const asset of assets) {
+      const fileBytes = fs.readFileSync(asset.asset_ref);
+      expect(isValidImageBuffer(fileBytes)).toBe(true);
+    }
+  });
+
+  it("accepts valid binary PNG and JPEG from network fetch", async () => {
+    // Valid 1x1 PNG
+    const validPng = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+      "base64"
+    );
+
+    const fakeFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      arrayBuffer: async () => new Uint8Array(validPng).buffer
+    });
+
+    const gatherer = new ProductAssetGatherer({
+      fetchFn: fakeFetch as unknown as typeof fetch
+    });
+
+    const assets = await gatherer.gatherProductAssets({
+      product_name: "ULANZI MT-44",
+      image_urls: ["https://example.com/product.png"]
+    });
+
+    expect(assets.length).toBe(1);
+    expect(assets[0].content_type).toBe("image/png");
+    expect(isValidImageBuffer(fs.readFileSync(assets[0].asset_ref))).toBe(true);
   });
 });
