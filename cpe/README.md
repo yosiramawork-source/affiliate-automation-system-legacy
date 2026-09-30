@@ -51,7 +51,7 @@ providers:
         model: gpt-4o-mini-tts
         voice: coral
   video:
-    enabled: false # enabled in Phase 6
+    enabled: true
     priority: [google-veo]
 ```
 
@@ -69,4 +69,5 @@ The Production Router evaluates provider operational readiness and directs the e
 - **Phase 3 (Renderer & Automated QC Pipeline)**: Implemented & Unit-tested (4 tests passing). Generates 1080x1920 (9:16) MP4 video via local FFmpeg, enforces disclosure overlay, and validates against 9 automated QC gates.
 - **Phase 4 (Storage, Manifest Builder & Human QC)**: Implemented & Unit-tested (5 tests passing). Stores artifacts to local FS, builds manifests passing Affiliate Engine `validateAssetManifest`, and dispatches interactive Telegram QC with Approve/Reject/Regenerate.
 - **Phase 5 (n8n Orchestration & E2E Integration)**: Implemented, Unit-tested (2 tests passing), and E2E verified against live Affiliate Engine Fastify API and PostgreSQL. Workflow `a7-content-production-pipeline.json` dispatches `cpe/src/cli/run-pipeline.ts`, produces champion 9:16 video, and submits 202 Accepted production results creating production stage content version.
+- **Phase 6 (Video Generation Provider & AUTO_AI Mode)**: Implemented & Unit-tested (6 tests passing). Pluggable video provider interface implemented with VeoVideoAdapter (Google Veo) and DisabledVideoAdapter. AUTO_AI mode operational with automated mid-execution runtime fallback to ASSISTED_AI preserving completed script, voice audio, and assets upon quota exhaustion or API failure.
 - **TypeScript**: Strict compilation verified (`cpe/tsconfig.json`).

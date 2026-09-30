@@ -27,6 +27,9 @@ import { AutoQCPipeline } from "../qc/auto-qc-pipeline.js";
 import { LocalFsStorage } from "../storage/local-fs-storage.js";
 import { ManifestBuilder } from "../manifest/manifest-builder.js";
 import { HumanQCManager } from "../qc/human-qc.js";
+import { VeoVideoAdapter } from "../adapters/video/veo-video-adapter.js";
+import type { VideoGenerationProvider } from "../adapters/video/video-provider.js";
+import type { VideoArtifact } from "../types.js";
 
 export interface ProductionPipelineConfig {
   configPath?: string;
@@ -36,6 +39,8 @@ export interface ProductionPipelineConfig {
   reviewerChatId?: string;
   geminiApiKey?: string;
   openaiApiKey?: string;
+  veoApiKey?: string;
+  videoAdapter?: VideoGenerationProvider;
   fetchFn?: typeof fetch;
 }
 
@@ -70,6 +75,7 @@ export class ProductionPipeline {
   private storage: LocalFsStorage;
   private manifestBuilder: ManifestBuilder;
   private humanQC: HumanQCManager;
+  private videoAdapter: VideoGenerationProvider;
 
   constructor(config: ProductionPipelineConfig = {}) {
     const configPath = config.configPath || path.resolve(process.cwd(), "cpe/config/providers.yaml");
@@ -87,6 +93,14 @@ export class ProductionPipeline {
       fetchFn: config.fetchFn
     });
     this.registry.registerAdapter(this.ttsAdapter);
+
+    this.videoAdapter =
+      config.videoAdapter ||
+      new VeoVideoAdapter({
+        apiKey: config.veoApiKey || config.geminiApiKey,
+        fetchFn: config.fetchFn
+      });
+    this.registry.registerAdapter(this.videoAdapter);
 
     this.assetGatherer = new ProductAssetGatherer({
       fetchFn: config.fetchFn
@@ -166,11 +180,65 @@ export class ProductionPipeline {
       image_urls: input.imageUrls || []
     });
 
+    // 4b. Video generation for AUTO_AI mode with dynamic runtime fallback
+    let resolvedMode = routerPlan.resolved_mode;
+    let isDowngraded = routerPlan.downgraded;
+    let downgradeReason = routerPlan.downgrade_reason;
+    let visualAssets: AssetEntry[] = assets;
+
+    if (resolvedMode === "auto_ai") {
+      try {
+        const videoResult = await this.videoAdapter.generate({
+          script: championScript,
+          assets,
+          style: { aspect_ratio: "9:16", duration_target_sec: championScript.estimated_duration_sec || 15 },
+          idempotency_key: `${jobId}:video`
+        });
+
+        if ("local_path" in videoResult) {
+          visualAssets = [
+            {
+              asset_ref: videoResult.local_path,
+              source_type: "ai_generated",
+              source_reference: `provider://${this.videoAdapter.providerId}/video/${videoResult.sha256.slice(0, 16)}`,
+              rights_status: "ai_generated_owned",
+              sha256: videoResult.sha256,
+              byte_size: videoResult.byte_size,
+              content_type: "video/mp4"
+            }
+          ];
+        }
+      } catch (err: any) {
+        // Dynamic mid-execution fallback to assisted_ai slideshow
+        const fallback = ProductionRouter.routeRuntimeFallback({
+          failed_stage: "video",
+          failure_reason: err.message,
+          provider_states: {
+            "google-veo": {
+              state: "quota_exhausted",
+              quota_remaining: 0,
+              detail: err.message
+            }
+          },
+          completed_artifacts: [
+            championScript.candidate_id,
+            voiceArtifact.sha256
+          ],
+          current_plan: routerPlan
+        });
+
+        resolvedMode = fallback.resolved_mode;
+        isDowngraded = fallback.downgraded;
+        downgradeReason = fallback.downgrade_reason;
+        visualAssets = assets; // Preserved static assets for slideshow fallback
+      }
+    }
+
     // 5. Assemble timeline
     const timeline: TimelineSpec = this.timelineAssembler.assemble({
       script: championScript,
       voice_artifact: voiceArtifact,
-      assets,
+      assets: visualAssets,
       disclosure_text: championScript.disclosure_text
     });
 
@@ -194,7 +262,7 @@ export class ProductionPipeline {
     // 9. Build Affiliate Engine compliant asset manifest
     const manifest: ArtifactManifest = this.manifestBuilder.build(
       [storageReceipt],
-      routerPlan.resolved_mode
+      resolvedMode
     );
 
     // 10. Human QC
@@ -219,9 +287,9 @@ export class ProductionPipeline {
     }
 
     const productionValidation: ProductionValidation = {
-      resolved_mode: routerPlan.resolved_mode,
-      downgraded: routerPlan.downgraded,
-      downgrade_reason: routerPlan.downgrade_reason,
+      resolved_mode: resolvedMode,
+      downgraded: isDowngraded,
+      downgrade_reason: downgradeReason,
       auto_qc: qcResult,
       human_qc: {
         reviewer: input.autoApproveQCForTesting ? "operator_test" : "telegram_reviewer",

@@ -20,12 +20,12 @@ providers:
         voice: coral
         capability: voice
   video:
-    enabled: false
+    enabled: true
     priority:
       - google-veo
     adapters:
       google-veo:
-        model: veo-3
+        model: veo-2.0-generate-001
         capability: video
   image:
     enabled: false

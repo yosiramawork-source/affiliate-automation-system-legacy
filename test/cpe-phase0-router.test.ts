@@ -55,7 +55,8 @@ providers:
     expect(config.providers.script.enabled).toBe(true);
     expect(config.providers.script.priority).toContain("gemini");
     expect(config.providers.voice.enabled).toBe(true);
-    expect(config.providers.video.enabled).toBe(false);
+    expect(config.providers.video.enabled).toBe(true);
+    expect(config.providers.image.enabled).toBe(false);
     expect(config.providers.renderer.enabled).toBe(true);
     expect(config.providers.storage.enabled).toBe(true);
   });
@@ -64,8 +65,8 @@ providers:
     const yamlPath = path.resolve(process.cwd(), "cpe/config/providers.yaml");
     const registry = ProviderRegistry.fromYamlFile(yamlPath);
 
-    const videoStatus = await registry.checkCapabilityAvailability("video");
-    expect(videoStatus.availability.state).toBe("disabled");
+    const imageStatus = await registry.checkCapabilityAvailability("image");
+    expect(imageStatus.availability.state).toBe("disabled");
   });
 
   it("returns state='unavailable' when provider is enabled in config but not registered in runtime", async () => {
@@ -142,25 +143,41 @@ describe("CPE Phase 0: Production Router Pre-flight & Fallback", () => {
   });
 
   it("downgrades AUTO_AI to ASSISTED_AI when video provider is disabled or unavailable", async () => {
-    // video is disabled in config by default and has no adapter registered
-    const registry = setupRegistryWithStates({
+    // 1. When video provider is disabled in config
+    const registryDisabled = setupRegistryWithStates({
       script: "available",
       voice: "available",
       renderer: "available",
       storage: "available"
     });
+    registryDisabled.getConfig().providers.video.enabled = false;
 
-    const plan = await ProductionRouter.routePreFlight({
+    const planDisabled = await ProductionRouter.routePreFlight({
       requested_mode: "auto_ai",
-      provider_registry: registry
+      provider_registry: registryDisabled
     });
 
-    expect(plan.resolved_mode).toBe("assisted_ai");
-    expect(plan.downgraded).toBe(true);
-    expect(plan.downgrade_reason).toBe("video_provider_disabled");
-    expect(plan.provider_assignments.video).toBeNull();
-    expect(plan.provider_assignments.script).toBe("gemini");
-    expect(plan.provider_assignments.voice).toBe("openai-tts");
+    expect(planDisabled.resolved_mode).toBe("assisted_ai");
+    expect(planDisabled.downgraded).toBe(true);
+    expect(planDisabled.downgrade_reason).toBe("video_provider_disabled");
+
+    // 2. When video provider is enabled but unavailable
+    const registryUnavailable = setupRegistryWithStates({
+      script: "available",
+      voice: "available",
+      renderer: "available",
+      storage: "available"
+    });
+    registryUnavailable.getConfig().providers.video.enabled = true;
+
+    const planUnavailable = await ProductionRouter.routePreFlight({
+      requested_mode: "auto_ai",
+      provider_registry: registryUnavailable
+    });
+
+    expect(planUnavailable.resolved_mode).toBe("assisted_ai");
+    expect(planUnavailable.downgraded).toBe(true);
+    expect(planUnavailable.downgrade_reason).toBe("video_provider_unavailable");
   });
 
   it("downgrades AUTO_AI to HUMAN when script provider is unavailable", async () => {

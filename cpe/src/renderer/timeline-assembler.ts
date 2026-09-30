@@ -44,8 +44,11 @@ export class TimelineAssembler {
     } else {
       const segmentDuration = durationSec / usableAssets.length;
       usableAssets.forEach((asset, idx) => {
+        const isVideo =
+          asset.content_type?.startsWith("video") ||
+          asset.asset_ref.endsWith(".mp4");
         segments.push({
-          type: "image",
+          type: isVideo ? "video" : "image",
           asset_ref: asset.asset_ref,
           start_sec: Number((idx * segmentDuration).toFixed(2)),
           duration_sec: Number(segmentDuration.toFixed(2)),

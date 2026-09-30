@@ -90,9 +90,15 @@ export class FFmpegRenderer implements ProviderAdapter {
       const fileBuf = fs.readFileSync(firstVisual.asset_ref, { flag: "r" }).subarray(0, 8);
       const isJpg = fileBuf[0] === 0xff && fileBuf[1] === 0xd8 && fileBuf[2] === 0xff;
       const isPng = fileBuf.subarray(1, 4).toString("ascii") === "PNG";
+      const isMp4 =
+        firstVisual.asset_ref.endsWith(".mp4") ||
+        fileBuf.subarray(4, 8).toString("ascii") === "ftyp";
 
       if (isJpg || isPng) {
         videoInputArg = `-loop 1 -t ${durationSec} -i "${firstVisual.asset_ref}"`;
+        videoFilter = `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,format=yuv420p`;
+      } else if (isMp4) {
+        videoInputArg = `-t ${durationSec} -i "${firstVisual.asset_ref}"`;
         videoFilter = `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,format=yuv420p`;
       } else {
         videoInputArg = `-f lavfi -i color=c=0x111827:s=${width}x${height}:r=${fps}:d=${durationSec}`;
