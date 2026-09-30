@@ -243,7 +243,12 @@ export class ProductionPipeline {
       output_artifacts: {
         flow_package_id: flowPackage.package_id,
         package_json_path: savedFiles.packageJsonPath,
+        manifest_json_path: savedFiles.manifestJsonPath,
         instructions_path: savedFiles.instructionsPath,
+        prompt_path: savedFiles.promptPath,
+        package_dir: savedFiles.baseDir,
+        assets_dir: savedFiles.assetsDir,
+        audio_dir: savedFiles.audioDir,
         voice_audio_path: voiceArtifact.local_path
       }
     };
@@ -289,6 +294,45 @@ export class ProductionPipeline {
     let championScript = input.championScript;
     let voiceArtifact = input.voiceArtifact;
     let assets = input.assets || [];
+
+    // If preparedPackagePath is provided and components are missing, load from package
+    if (input.preparedPackagePath && (!championScript || !voiceArtifact)) {
+      try {
+        const pkgDir = fs.statSync(input.preparedPackagePath).isDirectory()
+          ? input.preparedPackagePath
+          : path.dirname(input.preparedPackagePath);
+
+        const pkgPath = fs.existsSync(path.join(pkgDir, "flow-production-package.json"))
+          ? path.join(pkgDir, "flow-production-package.json")
+          : path.join(pkgDir, "manifest.json");
+
+        if (fs.existsSync(pkgPath)) {
+          const pkgData = JSON.parse(fs.readFileSync(pkgPath, "utf-8"));
+          if (pkgData.champion_script && !championScript) {
+            championScript = pkgData.champion_script;
+          }
+          if (pkgData.voice_audio_path && !voiceArtifact) {
+            const resolvedVoicePath = path.isAbsolute(pkgData.voice_audio_path)
+              ? pkgData.voice_audio_path
+              : path.resolve(pkgDir, pkgData.voice_audio_path);
+            if (fs.existsSync(resolvedVoicePath)) {
+              const voiceBuffer = fs.readFileSync(resolvedVoicePath);
+              voiceArtifact = {
+                artifact_id: `art_voice_${crypto.randomUUID().slice(0, 8)}`,
+                source_type: "ai_generated",
+                provider_id: "openai-tts",
+                local_path: resolvedVoicePath,
+                duration_sec: championScript?.estimated_duration_sec || 15,
+                sha256: crypto.createHash("sha256").update(voiceBuffer).digest("hex"),
+                content_type: "audio/mpeg"
+              };
+            }
+          }
+        }
+      } catch {
+        // Fall back to synthesis
+      }
+    }
 
     if (!championScript || !voiceArtifact) {
       const strategyInput = this.buildStrategyInput(input);

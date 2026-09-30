@@ -34,26 +34,54 @@ export async function main() {
     }
   }
 
+  // Ergonomic package inspection: auto-detect package metadata if --package is supplied
+  let packageData: Record<string, any> = {};
+  const packageArg = args["package"] || args["pkg"] || inputFileData.package;
+  let preparedPackagePath: string | undefined = undefined;
+
+  if (packageArg && fs.existsSync(packageArg)) {
+    const pkgDir = fs.statSync(packageArg).isDirectory()
+      ? packageArg
+      : path.dirname(packageArg);
+    preparedPackagePath = pkgDir;
+    const pkgFile = fs.existsSync(path.join(pkgDir, "flow-production-package.json"))
+      ? path.join(pkgDir, "flow-production-package.json")
+      : path.join(pkgDir, "manifest.json");
+    if (fs.existsSync(pkgFile)) {
+      try {
+        packageData = JSON.parse(fs.readFileSync(pkgFile, "utf-8"));
+      } catch (e) {
+        console.error(`Failed to parse package file: ${pkgFile}`);
+      }
+    }
+  }
+
   const contentVersionId =
     args["content-version-id"] ||
+    packageData.content_version_id ||
     inputFileData.content_version_id ||
     inputFileData.aggregateId ||
     process.env.CPE_CONTENT_VERSION_ID;
 
   const contentId =
     args["content-id"] ||
+    packageData.content_id ||
     inputFileData.content_id ||
     inputFileData.payload?.content_id ||
-    process.env.CPE_CONTENT_ID;
+    process.env.CPE_CONTENT_ID ||
+    contentVersionId;
 
   const accountId =
     args["account-id"] ||
+    packageData.account_id ||
     inputFileData.account_id ||
     inputFileData.accountId ||
-    process.env.CPE_ACCOUNT_ID;
+    process.env.CPE_ACCOUNT_ID ||
+    "00000000-0000-4000-8000-000000000001";
 
   const productName =
     args["product-name"] ||
+    packageData.product_name ||
     inputFileData.brief?.product_name ||
     inputFileData.product_name ||
     process.env.CPE_PRODUCT_NAME ||
@@ -86,7 +114,7 @@ export async function main() {
 
   const phase = (args["phase"] ||
     inputFileData.phase ||
-    (externalVideoPath ? "finalize" : undefined)) as
+    (externalVideoPath || packageArg ? "finalize" : undefined)) as
     | "prepare"
     | "finalize"
     | "full"
@@ -94,12 +122,12 @@ export async function main() {
 
   const modePreference = (args["mode"] ||
     inputFileData.mode ||
-    (externalVideoPath || phase === "prepare" ? "flow_manual" : undefined)) as any;
+    (externalVideoPath || phase === "prepare" || packageArg ? "flow_manual" : undefined)) as any;
 
   if (!contentVersionId || !contentId || !accountId) {
     console.error(
       JSON.stringify({
-        error: "Missing required parameters: --content-version-id, --content-id, --account-id (or via --input file)"
+        error: "Missing required parameters: --content-version-id, --content-id, --account-id (or via --input / --package)"
       })
     );
     process.exit(1);
@@ -118,6 +146,7 @@ export async function main() {
     autoApproveQCForTesting: autoApprove,
     phase,
     externalVideoPath,
+    preparedPackagePath,
     modePreference
   };
 

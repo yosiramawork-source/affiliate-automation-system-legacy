@@ -81,32 +81,71 @@ describe("CPE: FlowPackageBuilder", () => {
     expect(pkg.voice_audio_path).toBe("/tmp/voice-001.mp3");
   });
 
-  it("serializes package to disk as JSON and formatted instructions", () => {
+  it("serializes package to disk as self-contained package with assets, audio, prompt.txt, and manifest.json", () => {
+    // Setup test source files
+    const tempAudioPath = path.resolve(process.cwd(), "artifacts/test-temp-audio.mp3");
+    const tempAssetPath = path.resolve(process.cwd(), "artifacts/test-temp-asset.jpg");
+    fs.mkdirSync(path.dirname(tempAudioPath), { recursive: true });
+    fs.writeFileSync(tempAudioPath, Buffer.from("mock-audio-bytes"));
+    fs.writeFileSync(tempAssetPath, Buffer.from("mock-image-bytes"));
+
+    const testAudio: AudioArtifact = {
+      ...mockAudio,
+      local_path: tempAudioPath
+    };
+    const testAssets: AssetEntry[] = [
+      {
+        ...mockAssets[0],
+        asset_ref: tempAssetPath
+      }
+    ];
+
     const pkg = FlowPackageBuilder.build({
       production_job_id: "job_test_disk_002",
       content_version_id: "ver_test_disk_002",
       product_name: "Ulanzi MT-44 Tripod",
       champion_script: mockScript,
-      voice_artifact: mockAudio,
-      assets: mockAssets
+      voice_artifact: testAudio,
+      assets: testAssets
     });
 
     const testDir = path.resolve(process.cwd(), "cpe/output/flow-packages/test-job-002");
-    const { packageJsonPath, instructionsPath } = FlowPackageBuilder.saveToDisk(pkg, testDir);
+    const result = FlowPackageBuilder.saveToDisk(pkg, testDir);
 
-    expect(fs.existsSync(packageJsonPath)).toBe(true);
-    expect(fs.existsSync(instructionsPath)).toBe(true);
+    expect(fs.existsSync(result.packageJsonPath)).toBe(true);
+    expect(fs.existsSync(result.manifestJsonPath)).toBe(true);
+    expect(fs.existsSync(result.instructionsPath)).toBe(true);
+    expect(fs.existsSync(result.promptPath)).toBe(true);
+    expect(fs.existsSync(result.assetsDir)).toBe(true);
+    expect(fs.existsSync(result.audioDir)).toBe(true);
 
-    const savedJson = JSON.parse(fs.readFileSync(packageJsonPath, "utf-8"));
+    // Verify prompt.txt content is clean
+    const promptText = fs.readFileSync(result.promptPath, "utf-8");
+    expect(promptText).toBe(pkg.flow_generation_prompt.trim());
+
+    // Verify local copies inside assets/ and audio/
+    const assetFiles = fs.readdirSync(result.assetsDir);
+    expect(assetFiles.length).toBe(1);
+    expect(assetFiles[0]).toBe("asset_1.jpg");
+
+    const audioFiles = fs.readdirSync(result.audioDir);
+    expect(audioFiles.length).toBe(1);
+    expect(audioFiles[0]).toBe("voiceover.mp3");
+
+    const savedJson = JSON.parse(fs.readFileSync(result.packageJsonPath, "utf-8"));
     expect(savedJson.package_id).toBe(pkg.package_id);
     expect(savedJson.product_name).toBe("Ulanzi MT-44 Tripod");
+    expect(savedJson.asset_requirements[0].local_path).toContain("assets");
+    expect(savedJson.voice_audio_path).toContain("audio");
 
-    const instructionsContent = fs.readFileSync(instructionsPath, "utf-8");
+    const instructionsContent = fs.readFileSync(result.instructionsPath, "utf-8");
     expect(instructionsContent).toContain("GOOGLE FLOW PRODUCTION PACKAGE");
-    expect(instructionsContent).toContain("[1] PROMPT UNTUK GOOGLE FLOW:");
     expect(instructionsContent).toContain(pkg.flow_generation_prompt);
+    expect(instructionsContent).toContain("npm run cpe:finalize");
 
     // Cleanup test artifacts
     fs.rmSync(testDir, { recursive: true, force: true });
+    if (fs.existsSync(tempAudioPath)) fs.unlinkSync(tempAudioPath);
+    if (fs.existsSync(tempAssetPath)) fs.unlinkSync(tempAssetPath);
   });
 });
