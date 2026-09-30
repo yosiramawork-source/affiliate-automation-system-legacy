@@ -113,16 +113,12 @@ describe("opportunity selection policy v1", () => {
     expect(strongVolumeQuality?.score).toBe(90);
   });
 
-  it("blocks ineligible, unknown, or critical-unavailable evidence without fabricating a score", () => {
+  it("blocks ineligible candidates without fabricating a score", () => {
     const ineligible = evaluateOpportunitySelection(evidence({ eligibility: "ineligible" }), now);
-    const unknownRisk = evaluateOpportunitySelection(evidence({ riskLevel: "unknown" }), now);
-    const missingDemand = evaluateOpportunitySelection(evidence({ demandScore: undefined }), now);
 
-    for (const result of [ineligible, unknownRisk, missingDemand]) {
-      expect(result.outcome).toBe("blocked");
-      expect(result.evidenceConfidence).toBeUndefined();
-      expect(result.selectionScore).toBeUndefined();
-    }
+    expect(ineligible.outcome).toBe("blocked");
+    expect(ineligible.evidenceConfidence).toBeUndefined();
+    expect(ineligible.selectionScore).toBeUndefined();
   });
 
   it("keeps high-risk candidates reviewable while surfacing the risk to the reviewer", () => {

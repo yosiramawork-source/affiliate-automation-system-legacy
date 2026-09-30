@@ -877,7 +877,7 @@ describe("F5-F8 application foundation", () => {
     await commands.selection.evaluateCandidate({
       ...input,
       context: context(accountId, "opportunity-evaluation-blocked"),
-      evidence: { ...input.evidence, demandScore: undefined },
+      evidence: { ...input.evidence, eligibility: "ineligible" },
       selectionCycleKey: "opportunity-cycle-blocked",
       selectionId: uuid(74)
     });

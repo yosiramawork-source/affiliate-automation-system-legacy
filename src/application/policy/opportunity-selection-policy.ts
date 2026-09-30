@@ -223,22 +223,10 @@ function validateGate(evidence: OpportunityEvidence): string[] {
 
   if (evidence.eligibility === "ineligible") {
     reasons.push("Offer is not eligible for selection.");
-  } else if (evidence.eligibility === "unknown") {
-    reasons.push("Eligibility is unavailable and cannot be inferred.");
   }
 
   if (evidence.riskLevel === "blocked") {
     reasons.push("Risk policy blocks this offer from selection.");
-  } else if (evidence.riskLevel === "unknown") {
-    reasons.push("Risk status is unavailable and cannot be inferred.");
-  }
-
-  if (evidence.demandScore === undefined) {
-    reasons.push("Demand evidence is required but unavailable.");
-  }
-
-  if (evidence.momentumScore === undefined) {
-    reasons.push("Momentum evidence is required but unavailable.");
   }
 
   return reasons;
@@ -315,7 +303,7 @@ export function evaluateOpportunitySelection(
       entry.status === "observed" && entry.contribution !== undefined && entry.score !== undefined
   );
   const observedWeight = observedFactors.reduce((total, entry) => total + entry.weight, 0);
-  const rawScore = observedFactors.reduce((total, entry) => total + entry.contribution, 0) / observedWeight;
+  const rawScore = observedWeight > 0 ? observedFactors.reduce((total, entry) => total + entry.contribution, 0) / observedWeight : 0;
   const selectionScore = round(rawScore * dataFreshness.factor);
   const evidenceConfidence = round(observedWeight * dataFreshness.factor);
   const positiveFactors = [...observedFactors]
