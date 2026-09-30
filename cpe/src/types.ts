@@ -227,6 +227,7 @@ export type AssetSourceType =
   | "licensed"
   | "platform_provided"
   | "ai_generated"
+  | "assisted_production"
   | "unknown";
 
 export type AssetRightsStatus =
@@ -533,7 +534,7 @@ export interface FlowAssetRequirement {
   local_path: string;
   provenance: {
     source_type: AssetSourceType;
-    rights_status: RightsStatus;
+    rights_status: AssetRightsStatus;
   };
 }
 

@@ -1,3 +1,4 @@
+import * as fs from "node:fs";
 import * as path from "node:path";
 import * as crypto from "node:crypto";
 import type {
@@ -318,13 +319,14 @@ export class ProductionPipeline {
             if (fs.existsSync(resolvedVoicePath)) {
               const voiceBuffer = fs.readFileSync(resolvedVoicePath);
               voiceArtifact = {
-                artifact_id: `art_voice_${crypto.randomUUID().slice(0, 8)}`,
                 source_type: "ai_generated",
                 provider_id: "openai-tts",
                 local_path: resolvedVoicePath,
                 duration_sec: championScript?.estimated_duration_sec || 15,
                 sha256: crypto.createHash("sha256").update(voiceBuffer).digest("hex"),
-                content_type: "audio/mpeg"
+                byte_size: voiceBuffer.length,
+                content_type: "audio/mpeg",
+                cost_estimate: null
               };
             }
           }
