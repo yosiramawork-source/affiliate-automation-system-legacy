@@ -179,4 +179,32 @@ describe("CPE Phase 2: Product Asset Gatherer", () => {
     expect(assets[0].content_type).toBe("image/png");
     expect(isValidImageBuffer(fs.readFileSync(assets[0].asset_ref))).toBe(true);
   });
+
+  it("recognizes and validates GIF magic bytes buffer and processes GIF network asset", async () => {
+    // Valid 1x1 transparent GIF89a: 47 49 46 38 39 61 ...
+    const validGif = Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64");
+    expect(isValidImageBuffer(validGif)).toBe(true);
+    expect(validGif[0]).toBe(0x47);
+    expect(validGif[1]).toBe(0x49);
+    expect(validGif[2]).toBe(0x46);
+    expect(validGif[3]).toBe(0x38);
+
+    const fakeFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      arrayBuffer: async () => new Uint8Array(validGif).buffer
+    });
+
+    const gatherer = new ProductAssetGatherer({
+      fetchFn: fakeFetch as unknown as typeof fetch
+    });
+
+    const assets = await gatherer.gatherProductAssets({
+      product_name: "ULANZI MT-44",
+      image_urls: ["https://example.com/product.gif"]
+    });
+
+    expect(assets.length).toBe(1);
+    expect(assets[0].content_type).toBe("image/gif");
+    expect(isValidImageBuffer(fs.readFileSync(assets[0].asset_ref))).toBe(true);
+  });
 });

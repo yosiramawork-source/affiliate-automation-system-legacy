@@ -170,7 +170,10 @@ export class FlowPackageBuilder {
           try {
             fs.copyFileSync(asset.local_path, targetFilePath);
             relativeAssetPath = path.join("assets", targetFileName);
-          } catch {
+          } catch (err) {
+            console.warn(
+              `[CPE][FlowPackageBuilder] Asset file copy failed for ${asset.local_path}: ${err instanceof Error ? err.message : String(err)}`
+            );
             // retain original path if copy fails
           }
         }
@@ -192,7 +195,10 @@ export class FlowPackageBuilder {
       try {
         fs.copyFileSync(pkg.voice_audio_path, targetAudioFile);
         relativeAudioPath = path.join("audio", `voiceover${ext}`);
-      } catch {
+      } catch (err) {
+        console.warn(
+          `[CPE][FlowPackageBuilder] Audio file copy failed for ${pkg.voice_audio_path}: ${err instanceof Error ? err.message : String(err)}`
+        );
         // retain original path if copy fails
       }
     }

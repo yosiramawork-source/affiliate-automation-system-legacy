@@ -257,7 +257,10 @@ export class VeoVideoAdapter implements VideoGenerationProvider {
 
     try {
       execSync(ffmpegCmd, { stdio: "ignore", timeout: 20000 });
-    } catch {
+    } catch (err) {
+      console.warn(
+        `[CPE][VeoVideoAdapter] FFmpeg synthetic video generation failed: ${err instanceof Error ? err.message : String(err)}`
+      );
       // Fallback: create mock byte buffer if ffmpeg fails
       const mockBuf = Buffer.from(`MOCK_AI_VIDEO_CONTENT_${Date.now()}`);
       fs.writeFileSync(outputPath, mockBuf);

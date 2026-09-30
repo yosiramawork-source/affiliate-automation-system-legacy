@@ -300,12 +300,13 @@ export class ProductionPipeline {
 
     // If preparedPackagePath is provided and components are missing, load from package
     if (input.preparedPackagePath && (!championScript || !voiceArtifact || !loadedPkgData)) {
+      let pkgPath = "";
       try {
         const pkgDir = fs.statSync(input.preparedPackagePath).isDirectory()
           ? input.preparedPackagePath
           : path.dirname(input.preparedPackagePath);
 
-        const pkgPath = fs.existsSync(path.join(pkgDir, "flow-production-package.json"))
+        pkgPath = fs.existsSync(path.join(pkgDir, "flow-production-package.json"))
           ? path.join(pkgDir, "flow-production-package.json")
           : path.join(pkgDir, "manifest.json");
 
@@ -334,7 +335,10 @@ export class ProductionPipeline {
             }
           }
         }
-      } catch {
+      } catch (err) {
+        console.warn(
+          `[CPE][ProductionPipeline] Failed to parse prepared package manifest at ${pkgPath}: ${err instanceof Error ? err.message : String(err)}`
+        );
         // Fall back to synthesis
       }
     }

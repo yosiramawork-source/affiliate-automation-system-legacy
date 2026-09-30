@@ -16,18 +16,6 @@ export interface StrategistResult {
   token_cost_estimate: number;
 }
 
-const FORBIDDEN_OWNERSHIP_PATTERNS = [
-  /saya\s+(sudah\s+)?(coba|pakai|gunakan|beli|miliki|tes)/i,
-  /setelah\s+(saya\s+)?(pakai|coba|menggunakan)/i,
-  /pengalaman\s+saya/i,
-  /milik\s+saya/i,
-  /di\s+tangan\s+saya/i,
-  /i\s+(have\s+)?(tested|tried|bought|owned|used)/i,
-  /in\s+my\s+experience/i,
-  /my\s+hands-on/i,
-  /after\s+testing/i
-];
-
 export class ContentStrategist {
   private scriptProvider: ScriptProvider;
   private truthAssembler: ProductTruthAssembler;

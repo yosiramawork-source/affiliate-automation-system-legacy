@@ -63,7 +63,10 @@ export class FlowVideoIngestion {
         duration_sec: Number(durationSec.toFixed(2)),
         format_name: data.format?.format_name || "mov,mp4,m4a,3gp,3g2,mj2"
       };
-    } catch {
+    } catch (err) {
+      console.warn(
+        `[CPE][FlowIngestion] FFprobe execution failed for ${filePath}: ${err instanceof Error ? err.message : String(err)}`
+      );
       // Fallback if ffprobe fails or is unavailable in test environment
       return {
         width: 1080,

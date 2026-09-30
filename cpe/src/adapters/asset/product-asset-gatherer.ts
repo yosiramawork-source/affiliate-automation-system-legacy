@@ -40,8 +40,14 @@ export function isValidImageBuffer(buffer: Buffer): boolean {
     buffer.length >= 12 &&
     buffer.toString("ascii", 0, 4) === "RIFF" &&
     buffer.toString("ascii", 8, 12) === "WEBP";
+  // GIF: 47 49 46 38 (GIF87a or GIF89a)
+  const isGif =
+    buffer[0] === 0x47 &&
+    buffer[1] === 0x49 &&
+    buffer[2] === 0x46 &&
+    buffer[3] === 0x38;
 
-  return isJpeg || isPng || isWebp;
+  return isJpeg || isPng || isWebp || isGif;
 }
 
 export class ProductAssetGatherer implements AssetProvider {
@@ -90,7 +96,12 @@ export class ProductAssetGatherer implements AssetProvider {
 
         const sha256 = crypto.createHash("sha256").update(buffer).digest("hex");
         const isPng = buffer[0] === 0x89 && buffer[1] === 0x50;
-        const ext = isPng ? "png" : "jpg";
+        const isGif =
+          buffer[0] === 0x47 &&
+          buffer[1] === 0x49 &&
+          buffer[2] === 0x46 &&
+          buffer[3] === 0x38;
+        const ext = isPng ? "png" : isGif ? "gif" : "jpg";
         const localPath = path.join(this.outputDir, `asset-${sha256.slice(0, 16)}.${ext}`);
 
         fs.writeFileSync(localPath, buffer);
@@ -103,10 +114,13 @@ export class ProductAssetGatherer implements AssetProvider {
             source_reference: url,
             rights_status: "requires_review",
             buffer,
-            content_type: isPng ? "image/png" : "image/jpeg"
+            content_type: isPng ? "image/png" : isGif ? "image/gif" : "image/jpeg"
           })
         );
-      } catch {
+      } catch (err) {
+        console.warn(
+          `[CPE][AssetGatherer] Network fetch failure for ${url}: ${err instanceof Error ? err.message : String(err)}`
+        );
         // Skip individual network failure
         continue;
       }
@@ -152,7 +166,10 @@ export class ProductAssetGatherer implements AssetProvider {
         if (fs.existsSync(localPath)) {
           imageBuffer = fs.readFileSync(localPath);
         }
-      } catch {
+      } catch (err) {
+        console.warn(
+          `[CPE][AssetGatherer] FFmpeg card generation failed, using minimal JPEG: ${err instanceof Error ? err.message : String(err)}`
+        );
         // Fallback to pure Node.js binary JPEG buffer if FFmpeg command is unavailable
         fs.writeFileSync(localPath, MINIMAL_VALID_JPEG);
         imageBuffer = MINIMAL_VALID_JPEG;

@@ -114,7 +114,10 @@ export class GeminiScriptAdapter implements ScriptProvider {
     const jsonText = await this.callGemini(systemPrompt, userPrompt);
     try {
       return JSON.parse(jsonText) as ContentStrategy;
-    } catch {
+    } catch (err) {
+      console.warn(
+        `[CPE][GeminiScriptAdapter] Strategy JSON parse failed, falling back to offline strategy: ${err instanceof Error ? err.message : String(err)}`
+      );
       return this.generateOfflineStrategy(input);
     }
   }
@@ -162,7 +165,10 @@ export class GeminiScriptAdapter implements ScriptProvider {
       if (Array.isArray(parsed.candidates) && parsed.candidates.length > 0) {
         return parsed.candidates as ScriptCandidate[];
       }
-    } catch {
+    } catch (err) {
+      console.warn(
+        `[CPE][GeminiScriptAdapter] Candidates JSON parse failed, falling back to offline candidates: ${err instanceof Error ? err.message : String(err)}`
+      );
       // fall back to offline generator
     }
     return this.generateOfflineCandidates(strategy, input, count);

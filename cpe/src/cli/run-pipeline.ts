@@ -224,7 +224,11 @@ export async function main() {
     if (args["output"]) {
       try {
         fs.writeFileSync(args["output"], JSON.stringify(errorPayload, null, 2), "utf-8");
-      } catch {}
+      } catch (writeErr) {
+        console.warn(
+          `[CPE][CLI] Failed to write error payload to ${args["output"]}: ${writeErr instanceof Error ? writeErr.message : String(writeErr)}`
+        );
+      }
     }
     console.error(JSON.stringify(errorPayload));
     process.exit(1);

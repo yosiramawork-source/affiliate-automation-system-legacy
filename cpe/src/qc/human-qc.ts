@@ -115,7 +115,10 @@ export class HumanQCManager {
             }
           }
         }
-      } catch {
+      } catch (err) {
+        console.warn(
+          `[CPE][HumanQC] Telegram video send failed, falling back to text message: ${err instanceof Error ? err.message : String(err)}`
+        );
         // Fallback to text message if video upload fails
         try {
           const res = await this.fetchFn(`https://api.telegram.org/bot${this.botToken}/sendMessage`, {
@@ -134,7 +137,10 @@ export class HumanQCManager {
               messageId = String(data.result.message_id);
             }
           }
-        } catch {
+        } catch (innerErr) {
+          console.warn(
+            `[CPE][HumanQC] Telegram text message send failed: ${innerErr instanceof Error ? innerErr.message : String(innerErr)}`
+          );
           // Keep offline messageId for testing
         }
       }
