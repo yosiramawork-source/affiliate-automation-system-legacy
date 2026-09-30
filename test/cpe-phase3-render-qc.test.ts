@@ -150,4 +150,28 @@ describe("CPE Phase 3: FFmpeg Renderer & Auto QC", () => {
       fs.unlinkSync(noAudioPath);
     } catch {}
   }, 20000);
+
+  it("fails Auto QC when disclosure overlay is missing or shorter than 3 seconds", () => {
+    const autoQC = new AutoQCPipeline();
+    const artifact: RenderedArtifact = {
+      local_path: "/tmp/mock.mp4",
+      duration_sec: 15,
+      resolution: { width: 1080, height: 1920 },
+      sha256: "a".repeat(64),
+      byte_size: 100000,
+      content_type: "video/mp4"
+    };
+
+    // Case 1: no timeline passed
+    const qcNoTimeline = autoQC.evaluate(artifact);
+    expect(qcNoTimeline.checks.disclosure_present.passed).toBe(false);
+    expect(qcNoTimeline.blocking_failures).toContain("Disclosure overlay is missing or shorter than 3 seconds");
+
+    // Case 2: timeline with duration < 3
+    const qcShortDisclosure = autoQC.evaluate(artifact, {
+      ...({} as any),
+      disclosure_overlay: { text: "#afiliasi", duration_sec: 2 }
+    });
+    expect(qcShortDisclosure.checks.disclosure_present.passed).toBe(false);
+  });
 });

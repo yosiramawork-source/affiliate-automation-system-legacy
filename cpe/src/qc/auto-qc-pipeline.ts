@@ -99,7 +99,7 @@ export class AutoQCPipeline {
     // 7. Disclosure present
     const disclosurePresent = timeline?.disclosure_overlay
       ? Boolean(timeline.disclosure_overlay.text && timeline.disclosure_overlay.duration_sec >= 3)
-      : true;
+      : false;
     if (!disclosurePresent) {
       blockingFailures.push("Disclosure overlay is missing or shorter than 3 seconds");
     }

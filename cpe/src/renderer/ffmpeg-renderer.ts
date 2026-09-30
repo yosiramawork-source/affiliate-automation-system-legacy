@@ -84,7 +84,7 @@ export class FFmpegRenderer implements ProviderAdapter {
     );
 
     let videoInputArg = `-f lavfi -i color=c=0x0f172a:s=${width}x${height}:r=${fps}:d=${durationSec}`;
-    let videoFilter = `format=yuv420p`;
+    const filterChain: string[] = [];
 
     if (firstVisual && fs.existsSync(firstVisual.asset_ref)) {
       const fileBuf = fs.readFileSync(firstVisual.asset_ref, { flag: "r" }).subarray(0, 8);
@@ -96,15 +96,37 @@ export class FFmpegRenderer implements ProviderAdapter {
 
       if (isJpg || isPng) {
         videoInputArg = `-loop 1 -t ${durationSec} -i "${firstVisual.asset_ref}"`;
-        videoFilter = `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,format=yuv420p`;
+        filterChain.push(
+          `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`
+        );
       } else if (isMp4) {
         videoInputArg = `-t ${durationSec} -i "${firstVisual.asset_ref}"`;
-        videoFilter = `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,format=yuv420p`;
+        filterChain.push(
+          `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`
+        );
       } else {
         videoInputArg = `-f lavfi -i color=c=0x111827:s=${width}x${height}:r=${fps}:d=${durationSec}`;
-        videoFilter = `format=yuv420p`;
       }
     }
+
+    // Burn disclosure overlay into video pixels via drawtext filter
+    const overlay = timeline.disclosure_overlay;
+    if (overlay && overlay.text && overlay.text.trim()) {
+      const escapedText = overlay.text
+        .replace(/\\/g, "\\\\")
+        .replace(/'/g, "'\\''")
+        .replace(/:/g, "\\:")
+        .replace(/%/g, "\\%");
+      const startSec = overlay.start_sec ?? 0;
+      const dur = overlay.duration_sec ?? durationSec;
+      const endSec = startSec + dur;
+      filterChain.push(
+        `drawtext=text='${escapedText}':fontsize=28:fontcolor=white:borderw=2:bordercolor=black:x=(w-text_w)/2:y=h-th-40:enable='between(t\\,${startSec}\\,${endSec})'`
+      );
+    }
+
+    filterChain.push(`format=yuv420p`);
+    const videoFilter = filterChain.join(",");
 
     // Build FFmpeg command
     const cmd = `"${this.ffmpegPath}" -y ${videoInputArg} ${audioInputArg} -vf "${videoFilter}" -t ${durationSec} -c:v libx264 -pix_fmt yuv420p -r ${fps} -c:a aac -b:a 128k -shortest "${outputPath}"`;
