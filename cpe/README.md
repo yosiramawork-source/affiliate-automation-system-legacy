@@ -26,13 +26,22 @@ Storage (local-fs / S3)
 
 ## Production Modes
 
-1. **AUTO_AI**: Brief -> Strategy -> Candidate scripts (2-3) -> Champion script -> Asset gathering -> Voice synthesis -> AI video generation -> Rendering -> Automated QC -> Human QC -> Artifact manifest.
-2. **ASSISTED_AI**: AI script + AI voice + static assets assembled into a slideshow video via FFMPEG. Baseline production mode when video generation provider is unavailable.
-3. **HUMAN**: Brief and script specifications generated for manual video production by a creator/operator.
+1. **FLOW_MANUAL (DEFAULT MVP Production Mode)**:
+   Brief -> Content Strategy -> Candidate scripts (2-3) -> Champion script -> Asset gathering -> Voice synthesis -> Complete `FlowProductionPackage` (champion script, Flow prompt, scene plan, asset requirements, disclosure, production instructions) -> Operator generates in Google Flow UI manually (Zero UI automation) -> Downloads MP4 -> hands MP4 back to CPE -> Ingestion -> Render/Finalize (disclosure `#afiliasi` overlay + audio sync) -> Automated QC (9 gates) -> Human QC (Telegram) -> Artifact manifest -> Production result.
+   *FLOW_MANUAL is the primary production path for MVP, not an emergency fallback.*
+2. **AUTO_AI (Pluggable Cloud API - Temporarily Paused for MVP)**:
+   Brief -> Strategy -> Candidate scripts -> Champion script -> Voice synthesis -> Cloud video generation via Google Veo 3.1 API -> Rendering -> QC.
+   *Preserved as an architectural pluggable capability in the codebase without deletion, but paused in operational config for current MVP runs so no Gemini/Veo API key is required.*
+3. **ASSISTED_AI (Fallback 1)**:
+   AI script + AI voice + static assets assembled into a slideshow video via FFmpeg. Baseline fallback mode if operator is unavailable or Flow manual generation is aborted.
+4. **HUMAN (Fallback 2)**:
+   Brief and script specifications generated for manual video production by a creator/operator.
 
 ## Provider Registry (`cpe/config/providers.yaml`)
 
 Configuration maintains static provider declarations (`capability`, `enabled`, `priority`, adapter settings). Runtime availability (`available`, `degraded`, `quota_exhausted`, `rate_limited`, `disabled`, `unavailable`) is determined dynamically by each provider adapter's `checkAvailability()` method.
+
+For the MVP operational run, `video.enabled` is configured to `false` (or paused) so the system does not require external Gemini/Veo API keys. The `VeoVideoAdapter` (Google Veo 3.1) remains intact in the codebase as a pluggable capability.
 
 ```yaml
 providers:
@@ -51,7 +60,7 @@ providers:
         model: gpt-4o-mini-tts
         voice: coral
   video:
-    enabled: true
+    enabled: false  # Paused for MVP; pluggable Veo 3.1 adapter preserved in codebase
     priority: [google-veo]
     adapters:
       google-veo:
@@ -61,8 +70,9 @@ providers:
 ## Production Router
 
 The Production Router evaluates provider operational readiness and directs the execution path:
-- **Pre-flight Routing**: Evaluates all required providers prior to execution start. Downgrades gracefully: `AUTO_AI` -> `ASSISTED_AI` -> `HUMAN`.
-- **Runtime Failure Fallback**: If a provider fails mid-execution (e.g. rate limit, quota exhaustion), re-routes remaining stages to a lower mode while strictly preserving previously completed artifacts (e.g. script, voice audio).
+- **Default Path**: `FLOW_MANUAL` is the default requested mode for MVP.
+- **Pre-flight Routing**: Evaluates required providers prior to execution start. Resolves `FLOW_MANUAL` (requires script, voice, renderer; video generation is performed manually in Google Flow UI by the operator). Downgrades gracefully: `FLOW_MANUAL` -> `ASSISTED_AI` -> `HUMAN`. (When `AUTO_AI` is enabled in future, it downgrades to `FLOW_MANUAL`).
+- **Runtime Failure Fallback**: If an operator aborts/times out on the Flow manual step, or a provider fails mid-execution, re-routes remaining stages to a lower mode while strictly preserving previously completed artifacts (script, voice audio, Flow package).
 
 ## Verification Status
 

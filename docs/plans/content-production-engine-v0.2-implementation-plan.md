@@ -15,15 +15,15 @@ Phase 4: Storage + Manifest + Human QC
   |
 Phase 5: n8n Integration + E2E  <-- VERTICAL SLICE COMPLETE (ASSISTED_AI baseline)
   |
-Phase 6: Video Generation Provider + AUTO_AI
+Phase 6: Video Generation Provider (AUTO_AI & FLOW_MANUAL paths)
   |
 Phase 7: Hardening + Failure Matrix Validation
 ```
 
 Phases 0–5 constitute the ASSISTED_AI baseline vertical slice.
 Phase 5 E2E verification is the baseline acceptance gate.
-Phase 6 adds real video generation for AUTO_AI mode.
-Phase 7 is hardening and comprehensive failure validation.
+Phase 6 establishes FLOW_MANUAL as the DEFAULT production path for MVP, while preserving VideoGenerationProvider and Veo 3.1 adapter as an inactive pluggable capability for future cloud activation. AUTO_AI via Gemini/Veo API is temporarily disabled and no API key is required for current MVP runs.
+Phase 7 hardens and comprehensively validates failure scenarios across FLOW_MANUAL → ASSISTED_AI → HUMAN.
 
 Each phase is independently committable and testable.
 No phase requires changes to Affiliate Engine source code.
@@ -93,12 +93,13 @@ Config stores only static properties: capability, enabled, priority, and adapter
 
 ```typescript
 {
-  requested_mode: "auto_ai" | "assisted_ai" | "human"
+  requested_mode: "flow_manual" | "auto_ai" | "assisted_ai" | "human"  // default: "flow_manual"
   provider_registry: ProviderRegistry  // parsed from yaml + runtime
   fallback_policy: {
-    auto_ai_fallback: "assisted_ai"
+    flow_manual_fallback: "assisted_ai"
     assisted_ai_fallback: "human"
     human_fallback: null
+    auto_ai_fallback: "flow_manual"      // preserved for future cloud activation
   }
 }
 ```
@@ -107,7 +108,7 @@ Config stores only static properties: capability, enabled, priority, and adapter
 
 ```typescript
 {
-  resolved_mode: "auto_ai" | "assisted_ai" | "human"
+  resolved_mode: "flow_manual" | "auto_ai" | "assisted_ai" | "human"
   downgraded: boolean
   downgrade_reason: string | null
   provider_assignments: {
@@ -1117,11 +1118,11 @@ feat(cpe): n8n production pipeline and E2E integration
 
 ---
 
-## Phase 6: Video Generation Provider + AUTO_AI
+## Phase 6: FLOW_MANUAL Default Path & Pluggable Video Provider
 
 ### Objective
 
-Memasang real Video Generation Provider sehingga AUTO_AI mode dapat menghasilkan video melalui AI video generation, dengan fallback ke ASSISTED_AI (slideshow) dan HUMAN ketika provider gagal, quota habis, atau unavailable.
+Menetapkan `FLOW_MANUAL` sebagai DEFAULT production path untuk MVP, menghasilkan `FlowProductionPackage` yang lengkap (champion script, Flow generation prompt, scene/shot plan, asset requirements, disclosure, production instructions) untuk eksekusi manual di Google Flow UI, serta mempertahankan kontrak `VideoGenerationProvider` dan `VeoVideoAdapter` (Veo 3.1) sebagai pluggable capability yang dinonaktifkan sementara tanpa ketergantungan API key untuk MVP saat ini.
 
 ### Components
 
@@ -1129,19 +1130,59 @@ Memasang real Video Generation Provider sehingga AUTO_AI mode dapat menghasilkan
 cpe/src/
   adapters/
     video/
-      video-provider.ts              (interface)
+      video-provider.ts              (interface: preserved pluggable capability)
       disabled-video-adapter.ts      (fallback: returns disabled)
-      veo-video-adapter.ts           (real implementation: Google Veo)
+      veo-video-adapter.ts           (preserved implementation: Google Veo 3.1)
+  flow/
+    flow-package-builder.ts          (generates Flow-ready production package)
+    flow-ingestion.ts                (ingests manual Flow video MP4 for rendering/QC)
 ```
 
 ### Interfaces / Contracts
 
-**VideoGenerationProvider interface:**
+**VideoGenerationProvider interface (Preserved Pluggable Capability):**
 
 ```typescript
 checkAvailability(): Promise<ProviderState>
 generate(input: VideoGenInput): Promise<VideoArtifact | PendingJob>
 poll(job_id: string): Promise<VideoArtifact | Pending | Failure>
+```
+
+**FlowProductionPackage (Primary MVP Contract):**
+
+```typescript
+{
+  production_job_id: string
+  content_version_id: string
+  product_name: string
+  content_strategy: ContentStrategy
+  champion_script: ChampionScript
+  video_prompt: {
+    prompt_text: string
+    negative_prompt?: string
+    aspect_ratio: "9:16"
+    target_duration_sec: number
+    style_guidelines: string[]
+  }
+  shot_list: {
+    scene_number: number
+    description: string
+    duration_sec: number
+    visual_focus: string
+    voiceover_segment: string
+  }[]
+  asset_requirements: {
+    asset_id: string
+    local_path: string
+    purpose: string
+  }[]
+  disclosure: {
+    tag: "#afiliasi"
+    placement: "bottom_center"
+  }
+  production_instructions: string[]  // Step-by-step for user in Google Flow UI
+  voice_audio_path: string           // Pre-synthesized TTS audio
+}
 ```
 
 **VideoGenInput:**
@@ -1172,87 +1213,80 @@ poll(job_id: string): Promise<VideoArtifact | Pending | Failure>
 ### Dependencies
 
 - Phases 0–5 complete (baseline pipeline working)
-- Video generation API credentials (env var, not in code)
-- Production Router already supports AUTO_AI → ASSISTED_AI fallback
+- No requirement or dependency on Gemini/Veo API key for MVP operation
+- Production Router supporting `FLOW_MANUAL → ASSISTED_AI → HUMAN` fallback
 
 ### Implementation Tasks
 
-1. Define VideoGenerationProvider interface
-2. Implement `disabled-video-adapter.ts`:
-   - `checkAvailability()` returns `{ state: "disabled" }`
-   - `generate()` throws "provider disabled"
-   - Serves as fallback and documentation for the interface
-3. Implement `veo-video-adapter.ts` (or other real provider):
-   - `checkAvailability()` queries provider API for quota/status
-   - `generate()` submits video generation job
-   - `poll()` checks job completion, downloads result
-   - Handles async generation (submit → poll → download)
-   - Reports `quota_exhausted` / `rate_limited` based on API response
-4. Update `providers.yaml`:
-   - Set video `enabled: true`
-   - Set priority to real adapter
+1. Maintain `VideoGenerationProvider` interface and `veo-video-adapter.ts` (Google Veo 3.1) intact in codebase without deletion.
+2. In `cpe/config/providers.yaml`, configure `video.enabled: false` for MVP operational runs (pausing cloud API).
+3. Implement `flow-package-builder.ts` for `FLOW_MANUAL` default path:
+   - Formats content strategy, champion script, and scene plan into Google Flow prompt package
+   - Produces step-by-step human instructions (Zero UI automation)
+   - Packages asset requirements and synthesized voiceover audio
+4. Implement manual video ingestion (`flow-ingestion.ts`):
+   - Ingests downloaded MP4 from user
+   - Integrates with renderer for disclosure overlay (`#afiliasi`) and audio synchronization
+   - Routes to Automated QC and Human QC
 5. Update Production Router integration:
-   - AUTO_AI now routes through video generation stage
-   - Runtime fallback: if video generation fails mid-pipeline, fall back to ASSISTED_AI (slideshow) preserving script + voice + assets
-   - If video provider returns `quota_exhausted` at runtime, downgrade remaining pipeline to ASSISTED_AI
-6. Update n8n workflow (a7):
-   - Add video generation stage invocation
-   - Handle async polling (submit, wait, poll)
-   - Handle runtime fallback from video failure to slideshow
-7. Implement video-specific QC:
-   - Verify AI-generated video meets resolution/duration/audio requirements
-   - Tag `source_type: "ai_generated"` in asset provenance
+   - Sets default `requested_mode` to `flow_manual`
+   - Pre-flight routing resolves `flow_manual` without requiring video provider API
+   - Runtime fallback: if operator aborts/times out on Flow manual step, falls back to ASSISTED_AI (slideshow) or HUMAN
 
 ### Tests
 
-- Unit: disabled adapter returns correct state
-- Unit: real adapter reports availability from API response
-- Unit: real adapter handles quota_exhausted correctly
-- Unit: router selects AUTO_AI when video provider available
-- Unit: router runtime-fallbacks to ASSISTED_AI when video fails mid-pipeline
-- Unit: every failure mode produces correct fallback action
-- Integration: real video generation call (manual, gated, costs real money)
-- Integration: full pipeline AUTO_AI mode with real video
-- Integration: full pipeline AUTO_AI → ASSISTED_AI fallback
+- Unit: `FlowProductionPackage` correctly formats prompts, shot list, and instructions
+- Unit: Video ingestion validates MP4, applies disclosure overlay, and syncs audio
+- Unit: Production Router defaults to `flow_manual`
+- Unit: Fallback chain `FLOW_MANUAL → ASSISTED_AI → HUMAN`
+- Unit: `VideoGenerationProvider` and `VeoVideoAdapter` remain structurally intact and loadable
+- Integration: Full pipeline `FLOW_MANUAL` package export and video ingestion
+- Integration: Full pipeline `FLOW_MANUAL → ASSISTED_AI` fallback
 
 ### E2E Verification
 
 Using ULANZI MT-44 pilot data:
-1. Set `requested_mode=auto_ai`, video provider enabled
-2. CPE runs: router(auto_ai) → script → voice → assets → **video generation** → render → QC
-3. If video provider available: generates AI video, renders, QC, submits
-4. If video provider fails/quota: runtime fallback to ASSISTED_AI slideshow, preserving completed script + voice + assets
-5. Human QC receives video preview (either AI-generated or slideshow fallback)
-6. Full pipeline completes through to production result
+1. Target Flow:
+   1 product
+   → 1 champion concept
+   → 1 champion script
+   → 1 FlowProductionPackage
+   → 1 video via Google Flow
+   → 1 human QC
+   → production result
+2. CPE executes with default `requested_mode=flow_manual`
+3. CPE outputs `FlowProductionPackage`, operator performs Generate + Download in Google Flow UI manually, hands MP4 back to CPE
+4. CPE ingests MP4, overlays disclosure `#afiliasi`, syncs voice audio, passes Automated QC (9 checks) and Telegram Human QC
+5. Result submitted to Affiliate Engine with `production_mode: "assisted"`
 
 ### Failure Cases
 
-- Video provider API timeout → retry 1x, then runtime fallback to ASSISTED_AI
-- Video provider returns quota_exhausted → immediate runtime fallback to ASSISTED_AI
-- Video provider returns rate_limited → wait + retry 1x, then runtime fallback
-- Video generation produces unusable output → QC catches, runtime fallback to ASSISTED_AI
+- FLOW_MANUAL operator timeout or aborted → fallback to ASSISTED_AI (slideshow) or HUMAN
+- Ingested Flow video corrupt or wrong aspect ratio → Auto QC catches, prompt operator retry or fallback to ASSISTED_AI
 - All providers fail → downgrade chain terminates at HUMAN
 - outcome_unknown → never auto-retry; log and escalate
 
 ### Acceptance Criteria
 
-- AUTO_AI mode produces real AI-generated video when provider is available
-- Fallback chain works: AUTO_AI → ASSISTED_AI → HUMAN
-- Fallback preserves completed artifacts (no re-running script/voice)
-- Adding a different video provider requires only: write adapter, add to yaml, set enabled
-- Zero changes to renderer, QC, manifest builder, or Affiliate Engine
-- Video provider is pluggable — not hardcoded to any specific API
+- FLOW_MANUAL is the default production path for MVP
+- FlowProductionPackage contains complete champion script, Flow prompt, scene plan, asset requirements, disclosure, and instructions
+- User action in Google Flow is strictly manual (Zero UI automation)
+- No Gemini/Veo API credentials required for MVP execution
+- VideoGenerationProvider interface and Veo adapter preserved as pluggable capability
+- Fallback chain works: FLOW_MANUAL → ASSISTED_AI → HUMAN
+- Zero changes to Affiliate Engine business model/state
 
 ### Git Checkpoint
 
 ```
-feat(cpe): real video generation provider with AUTO_AI mode
+feat(cpe): FLOW_MANUAL default production path with preserved video provider capability
 ```
 
 ### Documentation Update
 
-- `cpe/README.md`: video generation section, AUTO_AI mode
+- `cpe/README.md`: FLOW_MANUAL default mode, pluggable provider architecture
 - `cpe/docs/adding-a-provider.md`: step-by-step guide for video providers
+- `cpe/docs/flow-manual-guide.md`: operational guide for Google Flow manual execution
 
 ---
 
@@ -1276,7 +1310,7 @@ No new components — this phase tests and hardens existing ones.
    - Simulate every failure in the failure matrix (architecture doc Section M)
    - Verify correct pre-flight AND runtime fallback behavior for each
    - Verify no blind retry on outcome_unknown
-   - Test fallback chain: AUTO_AI → ASSISTED_AI → HUMAN
+   - Test fallback chain: AUTO_AI → FLOW_MANUAL → ASSISTED_AI → HUMAN
 2. Implement cost summary logging:
    - Per-pipeline: tokens, TTS cost, video generation cost, render time, storage bytes
    - Logged in productionValidation for business analysis
@@ -1299,7 +1333,8 @@ No new components — this phase tests and hardens existing ones.
 - Unit: outcome_unknown is never auto-retried
 - Unit: runtime fallback preserves completed artifacts
 - Integration: full pipeline AUTO_AI with all providers available
-- Integration: full pipeline AUTO_AI → ASSISTED_AI fallback
+- Integration: full pipeline AUTO_AI → FLOW_MANUAL fallback
+- Integration: full pipeline FLOW_MANUAL → ASSISTED_AI fallback
 - Integration: full pipeline ASSISTED_AI → HUMAN fallback
 - Integration: full pipeline HUMAN mode
 - Integration: regenerate flow with new attempt

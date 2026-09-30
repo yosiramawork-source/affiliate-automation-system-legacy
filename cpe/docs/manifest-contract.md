@@ -12,7 +12,7 @@ Every item in `assetManifest` must satisfy:
 - `sha256` (string): Lowercase 64-character hexadecimal SHA256 digest.
 - `byteSize` (number): Positive integer.
 - `contentType` (string): Valid MIME type (`video/mp4`, `audio/mpeg`, etc.).
-- `sourceType` (string): strictly mapped to `"assisted_production"` (for AUTO_AI & ASSISTED_AI) or `"human_upload"` (for HUMAN mode).
+- `sourceType` (string): strictly mapped to `"assisted_production"` (for FLOW_MANUAL, AUTO_AI & ASSISTED_AI) or `"human_upload"` (for HUMAN mode).
 - `rightsReference` (optional string): Internal provenance and rights metadata tracking.
 
 ## Duplicate Prevention

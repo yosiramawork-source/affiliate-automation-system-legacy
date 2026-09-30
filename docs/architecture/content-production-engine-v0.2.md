@@ -11,7 +11,13 @@ Sesuai Master Design v0.2 Section 6.4:
 - Output dari production selalu konsisten (asset manifest, content version, validation result, rights metadata, failure reason).
 - Production mode boundary: human, assisted, automated (future).
 
-CPE v0.2 menambahkan AUTO_AI sebagai varian dari "assisted" yang memaksimalkan otomasi tetapi tetap mematuhi contract existing.
+CPE v0.2 mengimplementasikan production paths internal dengan keputusan operasional MVP:
+1. `FLOW_MANUAL` (**DEFAULT production path untuk MVP**): Jalur produksi utama terpandu. CPE menghasilkan `FlowProductionPackage` yang lengkap (champion script, Flow generation prompt, scene/shot plan, asset requirements, disclosure, dan production instructions). Operator hanya melakukan Generate di Google Flow UI → Download MP4 → menyerahkan MP4 kembali ke CPE untuk ingestion, final render/disclosure, automated QC, dan human QC. FLOW_MANUAL bukan fallback darurat melainkan jalur produksi utama MVP.
+2. `AUTO_AI`: Jalur API cloud otomatis penuh (Google Veo 3.1). **Dinonaktifkan sementara untuk MVP saat ini** agar tidak memblokir operasional karena ketiadaan kredensial berbayar. Antarmuka `VideoGenerationProvider` dan adapter tetap dipertahankan penuh sebagai pluggable capability tanpa dihapus, siap diaktifkan kembali di masa depan.
+3. `ASSISTED_AI`: Jalur otomasi baseline / slideshow assembler (product assets + TTS audio) sebagai fallback lapis pertama jika FLOW_MANUAL dibatalkan atau operator tidak tersedia.
+4. `HUMAN`: Jalur manual murni berbasis brief produksi sebagai fallback terminal.
+
+Seluruh mode otomasi & terpandu internal CPE (`FLOW_MANUAL`, `AUTO_AI`, `ASSISTED_AI`) dipetakan secara disiplin ke `production_mode: "assisted"` pada Affiliate Engine, sedangkan `HUMAN` dipetakan ke `"human"`. Tidak ada perubahan pada skema domain, state machine, atau business model Affiliate Engine.
 
 ### Hierarchy
 
@@ -82,13 +88,16 @@ n8n Workflow: Content Production Pipeline
   |     emit: audio_artifact
   |
   +-- [6. Video Stage]
-  |     IF resolved_mode=AUTO_AI AND video_provider available:
-  |       VideoGenerationProvider.generate()
+  |     IF resolved_mode=FLOW_MANUAL (DEFAULT MVP PATH):
+  |       CPE exports FlowProductionPackage (script, prompt, scene plan, assets, disclosure, instructions)
+  |       User generates & downloads video in Google Flow UI manually (no UI automation)
+  |       User submits MP4 video back to CPE -> CPE ingests & validates MP4
+  |     ELSE IF resolved_mode=AUTO_AI AND video_provider available:
+  |       VideoGenerationProvider.generate() (cloud API, temporarily paused for MVP)
   |     ELSE IF resolved_mode=ASSISTED_AI:
-  |       Renderer.assembleSlideshow(assets, audio, subs, disclosure)
+  |       Renderer.assembleSlideshow(assets, audio, subs, disclosure) (fallback 1)
   |     ELSE (HUMAN):
-  |       send production brief to operator
-  |       wait for upload
+  |       send production brief to operator; wait for upload (fallback 2)
   |     emit: draft_video_artifact
   |
   +-- [7. Render Stage]  (finalization, all modes)
@@ -144,7 +153,7 @@ Rules:
 - CPE does NOT store business state.
 - n8n does NOT contain business rules (validation, state machine).
 - Affiliate Engine does NOT know which provider CPE uses.
-- Affiliate Engine production_mode enum remains `"assisted"` | `"human"`. CPE internal modes (AUTO_AI, ASSISTED_AI, HUMAN) map to these at the submission boundary.
+- Affiliate Engine production_mode enum remains `"assisted"` | `"human"`. CPE internal modes (AUTO_AI, FLOW_MANUAL, ASSISTED_AI, HUMAN) map to these at the submission boundary.
 
 ---
 
@@ -155,7 +164,7 @@ Production Router is the first decision layer after work_item claim.
 ### Input
 
 ```
-requested_mode:     "auto_ai" | "assisted_ai" | "human"
+requested_mode:     "flow_manual" | "auto_ai" | "assisted_ai" | "human"  (default: "flow_manual")
 provider_registry:  (from config file)
   [{
     capability:      "script" | "voice" | "video" | "image" | "renderer"
@@ -166,26 +175,33 @@ provider_registry:  (from config file)
     cost_per_unit:   number | null
   }]
 fallback_policy:
-  auto_ai_fallback:     "assisted_ai"
+  flow_manual_fallback: "assisted_ai"
   assisted_ai_fallback: "human"
   human_fallback:       null  (terminal)
+  auto_ai_fallback:     "flow_manual"  (preserved for future cloud activation)
 task_type:           "champion_video"
 ```
 
 ### Decision Logic
 
-1. IF `requested_mode == "auto_ai"`:
+1. IF `requested_mode == "flow_manual"` (**DEFAULT MVP PATH**):
+   - required = [script, voice, renderer] (video generation offloaded to Google Flow UI manually by operator; no cloud video API required)
+   - IF script + voice + renderer available: → proceed FLOW_MANUAL
+   - ELSE IF voice unavailable or operator unavailable/aborted: → downgrade to assisted_ai (fallback 1) or human (fallback 2), reason: `"flow_manual_operator_unavailable"` / `"critical_providers_unavailable"`
+
+2. IF `requested_mode == "auto_ai"` (Cloud API capability, paused in MVP config):
    - required = [script, voice, video, renderer]
    - IF ALL required state IN (available, degraded): → proceed AUTO_AI
-   - ELSE IF video unavailable but script+voice+renderer available: → downgrade to assisted_ai, reason: `"video_provider_unavailable"`
+   - ELSE IF video unavailable, disabled, or quota exhausted:
+     → downgrade to flow_manual (primary) or assisted_ai, reason: `"video_provider_unavailable"` / `"video_quota_exhausted"`
    - ELSE: → downgrade to human, reason: `"critical_providers_unavailable"`
 
-2. IF `requested_mode == "assisted_ai"`:
+3. IF `requested_mode == "assisted_ai"`:
    - required = [script, voice, renderer]
    - IF ALL required state IN (available, degraded): → proceed ASSISTED_AI
    - ELSE: → downgrade to human, reason: `"ai_providers_unavailable"`
 
-3. IF `requested_mode == "human"`:
+4. IF `requested_mode == "human"`:
    - required = [renderer] (for final QC/checksum only)
    - → proceed HUMAN
    - IF renderer unavailable: accept raw upload, QC manually
@@ -193,7 +209,7 @@ task_type:           "champion_video"
 ### Output
 
 ```
-resolved_mode:        "auto_ai" | "assisted_ai" | "human"
+resolved_mode:        "auto_ai" | "flow_manual" | "assisted_ai" | "human"
 downgraded:           boolean
 downgrade_reason:     string | null
 provider_assignments:
@@ -216,19 +232,79 @@ Provider registry is a YAML config file, not a database. Config stores only `cap
 
 ## E. Production Modes
 
-### AUTO_AI
+### FLOW_MANUAL (DEFAULT MVP Production Mode)
+
+`FLOW_MANUAL` bukan fallback darurat; ia adalah jalur produksi utama untuk MVP.
+
+```
+Brief -> ContentStrategy -> CandidateScripts(2-3)
+      -> ChampionSelection -> VisualPlan & ShotList
+      -> VideoPromptCrafting (for Google Flow)
+      -> AssetGathering (product reference assets)
+      -> VoiceGeneration (audio narration)
+      -> FlowProductionPackage (script, prompt, scene plan, assets, disclosure, instructions)
+      -> Manual Action: User Generates & Downloads MP4 via Google Flow UI (no UI automation)
+      -> Video Ingestion into CPE -> Final Rendering (disclosure overlay/audio sync)
+      -> AutoQC -> HumanQC -> Artifact Manifest -> Production Result
+```
+
+- **Target Operational Flow**:
+  1 product
+  → 1 champion concept
+  → 1 champion script
+  → 1 FlowProductionPackage
+  → 1 video via Google Flow
+  → 1 human QC
+  → production result
+
+- **Langkah Demi Langkah (Lifecycle)**:
+  1. **Paket Produksi Otomatis**: CPE menghasilkan `FlowProductionPackage` yang lengkap dan terstruktur tanpa intervensi manusia:
+     * *Champion Script*: Naskah terpilih dari 2-3 kandidat berbasis strategi hook, problem, solution, CTA.
+     * *Flow Generation Prompt*: Prompt video generatif teroptimasi untuk Google Flow (9:16 portrait, cinematic lighting, realistic texture, product focus).
+     * *Scene/Shot Plan*: Rencana breakdown adegan terperinci (durasi tiap segmen, gerakan kamera, fokus visual, narasi yang bersesuaian).
+     * *Asset Requirements*: Gambar referensi produk resmi bersumber dari catalog/listing dengan provenance lengkap.
+     * *Disclosure Specifications*: Ketentuan wajib disclosure afiliasi (`#afiliasi` placement bottom center).
+     * *Production Instructions*: Panduan operasional langkah demi langkah bagi operator.
+     * *Voice Audio*: Sintesis audio voiceover MP3/WAV siap pakai.
+  2. **Aksi Manual Operator di Google Flow**:
+     * Operator membuka Google Flow UI secara mandiri.
+     * Operator memasukkan prompt video dan menyertakan asset referensi produk yang disiapkan CPE.
+     * Operator menekan tombol Generate di Google Flow UI.
+     * Operator mengunduh video MP4 hasil render Google Flow.
+     * Operator menyerahkan file MP4 kembali ke CPE (melalui CLI ingestion atau folder intake).
+  3. **Ingestion & Validasi**:
+     * CPE meng-ingest file MP4, memeriksa header video, resolusi (1080x1920 9:16), durasi, dan menghitung SHA256 checksum unik.
+  4. **Finalisasi & Rendering**:
+     * CPE membakar disclosure overlay wajib (`#afiliasi`) pada posisi aman.
+     * CPE menyinkronkan audio voiceover dengan container video.
+  5. **Automated QC**:
+     * Memvalidasi 9 gerbang otomatis (file existence, format MP4, video stream, audio stream, resolution 1080x1920, duration limits, file size, disclosure verification, SHA256 integrity).
+  6. **Human QC & Submission**:
+     * Mengirimkan notifikasi dan video preview ke Telegram operator dengan tombol interaktif (Approve / Reject / Regenerate).
+     * Membangun `asset_manifest` yang patuh pada kontrak Affiliate Engine.
+     * Mengirimkan production result via HTTP POST ke Affiliate Engine (`production_mode: "assisted"`).
+
+- **Core Principles & Boundaries**:
+  * **Zero UI Automation**: Tidak ada otomasi browser, scraping, Selenium, atau Puppeteer terhadap Google Flow. Seluruh aksi di Google Flow dilakukan manual oleh pengguna.
+  * **Zero Cloud Video API Dependency**: MVP saat ini tidak membutuhkan atau bergantung pada API key Gemini/Veo.
+  * **Provider Independence**: Format prompt dan scene plan dalam FlowProductionPackage bersifat netral provider dan dapat dialihkan ke tool video UI lain bila dibutuhkan.
+  * **Affiliate Engine Integrity**: Dipetakan ke `production_mode: "assisted"`. Tidak ada perubahan pada skema domain, state machine, atau tabel Affiliate Engine.
+
+### AUTO_AI (Cloud API - Temporarily Paused for MVP)
 
 ```
 Brief -> ContentStrategy -> CandidateScripts(2-3)
       -> ChampionSelection -> VisualPlan
-      -> AssetGathering -> VoiceGeneration -> VideoGeneration
+      -> AssetGathering -> VoiceGeneration -> CloudVideoGeneration (Google Veo 3.1)
       -> Rendering -> AutoQC -> HumanQC -> Artifact
 ```
 
-- Human involvement: HumanQC only (final gate).
-- Maps to Affiliate Engine production_mode: `"assisted"`
+- Status MVP: **Dinonaktifkan sementara** dalam konfigurasi operasional MVP agar pipeline tidak tertahan oleh ketiadaan kredensial cloud berbayar.
+- Preservasi Arsitektur: Kontrak `VideoGenerationProvider` dan adapter `VeoVideoAdapter` (Veo 3.1) tetap ada di codebase sebagai pluggable capability dan **tidak dihapus**.
+- Saat diaktifkan di masa depan: jika API kuota habis atau error, pipeline otomatis fallback ke `FLOW_MANUAL`.
+- Maps to Affiliate Engine production_mode: `"assisted"`.
 
-### ASSISTED_AI
+### ASSISTED_AI (Fallback 1)
 
 ```
 Brief -> ContentStrategy -> CandidateScripts(2-3)
@@ -238,23 +314,23 @@ Brief -> ContentStrategy -> CandidateScripts(2-3)
       -> AutoQC -> HumanQC -> Artifact
 ```
 
-- Human involvement: HumanQC only (final gate).
-- Difference from AUTO_AI: no video generation provider, uses slideshow rendering from static assets + voice.
-- Maps to Affiliate Engine production_mode: `"assisted"`
+- Status: Baseline fallback lapis pertama jika FLOW_MANUAL tidak dapat diselesaikan oleh operator.
+- Slideshow video dirakit dari static product images + Ken Burns effect + TTS audio narration.
+- Maps to Affiliate Engine production_mode: `"assisted"`.
 
-### HUMAN
+### HUMAN (Fallback 2)
 
 ```
-Brief -> ProductionBrief (system generates)
-      -> Human produces video manually
-      -> Upload via production-result contract
-      -> AutoQC -> HumanQC -> Artifact
+Brief -> ContentStrategy -> CandidateScripts(2-3)
+      -> ChampionSelection -> ProductionBrief
+      -> Operator Manual Production & Video Upload
+      -> Ingest -> AutoQC -> HumanQC -> Artifact
 ```
 
+- Status: Fallback terminal jika seluruh penyedia AI narasi/audio atau otomasi rendering mengalami kegagalan.
 - System generates brief, script, and requirements.
-- Human creates video manually.
-- System receives final asset through production-result contract.
-- Maps to Affiliate Engine production_mode: `"human"`
+- Human creates video manually and uploads via production-result contract.
+- Maps to Affiliate Engine production_mode: `"human"`.
 
 ---
 
@@ -482,10 +558,12 @@ Optional `reason_code` for reject/regenerate.
 | Voice provider quota exhausted mid-pipeline | Runtime | Runtime fallback: downgrade to HUMAN |
 | Asset download fails | Asset | Skip asset, log gap, continue |
 | All assets fail | Asset | Voice-only render, flag for Human QC |
-| Video provider unavailable | Pre-flight | Downgrade to ASSISTED_AI |
-| Video generation fails mid-pipeline | Runtime | Runtime fallback to ASSISTED_AI (slideshow), preserve script + voice + assets |
-| Video provider quota exhausted mid-pipeline | Runtime | Runtime fallback to ASSISTED_AI |
-| Video quota exhausted | Pre-flight | Downgrade to ASSISTED_AI |
+| Video provider unavailable | Pre-flight | Downgrade to FLOW_MANUAL (if interactive operator available) or ASSISTED_AI |
+| Video quota exhausted | Pre-flight | Downgrade to FLOW_MANUAL (if interactive operator available) or ASSISTED_AI |
+| Video generation fails mid-pipeline | Runtime | Runtime fallback to FLOW_MANUAL (preserve script + voice + assets), or ASSISTED_AI (slideshow) |
+| Video provider quota exhausted mid-pipeline | Runtime | Runtime fallback to FLOW_MANUAL (or ASSISTED_AI) |
+| FLOW_MANUAL operator timeout or unavailable | Flow Manual | Fallback to ASSISTED_AI (slideshow) or HUMAN |
+| FLOW_MANUAL uploaded video corrupted / invalid | Ingestion | Auto QC catches, prompt operator retry or fallback to ASSISTED_AI |
 | Renderer fails | Render | Retry 1x, then exception |
 | Auto QC fails | QC | Remediate or escalate |
 | Human QC rejects | QC | Exception or regenerate (new attempt, new job_id) |
@@ -493,7 +571,12 @@ Optional `reason_code` for reject/regenerate.
 | SHA256 mismatch after upload | Upload | Re-upload |
 | Affiliate Engine rejects result | Submit | Log error, investigate (contract violation) |
 
-Provider failure never kills the entire production pipeline. Fallback can occur both at pre-flight (before pipeline starts) and at runtime (when a provider fails mid-execution). Runtime fallback preserves all artifacts completed before the failure point.
+Provider failure never kills the entire production pipeline. Fallback can occur both at pre-flight (before pipeline starts) and at runtime (when a provider fails mid-execution). Runtime fallback strictly preserves all artifacts completed before the failure point.
+
+Untuk MVP operasional saat ini:
+- Primary default path: `FLOW_MANUAL`
+- Fallback hierarchy: `FLOW_MANUAL` → `ASSISTED_AI` → `HUMAN`
+- `AUTO_AI` (Cloud API) dinonaktifkan sementara dalam konfigurasi operasional MVP tanpa menghapus adapter, dan akan otomatis fallback ke `FLOW_MANUAL` saat diaktifkan kembali di masa depan.
 
 ---
 
@@ -572,9 +655,14 @@ Using pilot data:
 ## Q. MVP Scope
 
 In scope:
-- AUTO_AI mode with real video generation provider (Phase 6+)
-- ASSISTED_AI mode as baseline/fallback (slideshow + voice + subtitles)
-- HUMAN mode (brief generation + manual upload)
+- FLOW_MANUAL mode as **DEFAULT primary production path for MVP**:
+  * FlowProductionPackage generator (champion script, Flow generation prompt, scene/shot plan, asset requirements, disclosure, production instructions)
+  * Video ingestion & container validation (MP4, 1080x1920 9:16, SHA256)
+  * Disclosure overlay (`#afiliasi`) and voiceover audio synchronization
+  * Automated QC (9 checks) and Telegram Human QC
+- ASSISTED_AI mode as baseline fallback 1 (slideshow + voice + subtitles)
+- HUMAN mode as fallback 2 (brief generation + manual upload)
+- Pluggable VideoGenerationProvider interface & Veo 3.1 adapter preserved in codebase (inactive for MVP runs)
 - Script generation via LLM (default adapter: Gemini 3.8 Flash High)
 - TTS voice synthesis (default adapter: OpenAI TTS)
 - Product image gathering with provenance and rights review
@@ -588,10 +676,12 @@ In scope:
 - Runtime adapter state determination (availability, quota, rate-limit)
 - Production Router with pre-flight routing + runtime failure fallback
 - Durable production job identity (production_job_id, attempt, idempotency_key, correlation_id)
-- AUTO_AI → ASSISTED_AI → HUMAN fallback chain
+- Fallback chain: FLOW_MANUAL → ASSISTED_AI → HUMAN
 
 ## R. Out of Scope
 
+- Active Gemini/Veo API execution requirement for MVP (cloud video API paused)
+- Browser automation, scraping, or headless driver for Google Flow UI (strict manual operator action)
 - AI image generation
 - Multi-video production (1 champion only)
 - Autonomous quality optimization

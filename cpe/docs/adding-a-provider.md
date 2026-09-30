@@ -81,4 +81,4 @@ registry.registerAdapter(new CustomVideoAdapter());
 
 Once registered, the `ProductionRouter` automatically integrates the provider:
 - **Pre-flight Evaluation**: Checks `checkAvailability()` before starting any job.
-- **Graceful Fallbacks**: If the provider returns `quota_exhausted` or `rate_limited`, the router seamlessly downgrades `AUTO_AI` to `ASSISTED_AI` (or `ASSISTED_AI` to `HUMAN`) without losing already completed artifacts (scripts or voice audio).
+- **Graceful Fallbacks**: If the provider returns `quota_exhausted` or `rate_limited`, the router seamlessly downgrades `AUTO_AI` to `FLOW_MANUAL` (or `ASSISTED_AI` to `HUMAN`) without losing already completed artifacts (scripts or voice audio).
