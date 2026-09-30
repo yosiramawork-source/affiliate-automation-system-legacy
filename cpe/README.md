@@ -1,0 +1,67 @@
+# Content Production Engine (CPE) v0.2
+
+CPE is a stateless media execution subsystem decoupled from the Affiliate Engine. It executes production jobs according to approved content briefs and returns compliant media artifacts.
+
+## Architecture Overview
+
+- **Affiliate Engine** remains the single system of record for all business state (`content_version`, `work_item`, `asset_manifest`, audit trail).
+- **n8n** orchestrates workflows: claims work items, invokes CPE stages, handles human interaction via Telegram, and submits final production results.
+- **CPE Runtime** is a stateless media executor that coordinates script generation, voice synthesis, asset acquisition, video generation/rendering, and automated QC.
+- **Storage** holds binary assets, rendered videos, and checksums.
+
+```
+Affiliate Engine (System of Record)
+       |
+       | HTTP API
+       v
+n8n (Orchestrator)
+       |
+       | CLI / function execution
+       v
+CPE Runtime (Stateless Media Executor)
+       |
+       v
+Storage (local-fs / S3)
+```
+
+## Production Modes
+
+1. **AUTO_AI**: Brief -> Strategy -> Candidate scripts (2-3) -> Champion script -> Asset gathering -> Voice synthesis -> AI video generation -> Rendering -> Automated QC -> Human QC -> Artifact manifest.
+2. **ASSISTED_AI**: AI script + AI voice + static assets assembled into a slideshow video via FFMPEG. Baseline production mode when video generation provider is unavailable.
+3. **HUMAN**: Brief and script specifications generated for manual video production by a creator/operator.
+
+## Provider Registry (`cpe/config/providers.yaml`)
+
+Configuration maintains static provider declarations (`capability`, `enabled`, `priority`, adapter settings). Runtime availability (`available`, `degraded`, `quota_exhausted`, `rate_limited`, `disabled`, `unavailable`) is determined dynamically by each provider adapter's `checkAvailability()` method.
+
+```yaml
+providers:
+  script:
+    enabled: true
+    priority: [gemini]
+    adapters:
+      gemini:
+        model: gemini-3.8-flash-high
+        capability: script
+  voice:
+    enabled: true
+    priority: [openai-tts]
+    adapters:
+      openai-tts:
+        model: gpt-4o-mini-tts
+        voice: coral
+  video:
+    enabled: false # enabled in Phase 6
+    priority: [google-veo]
+```
+
+## Production Router
+
+The Production Router evaluates provider operational readiness and directs the execution path:
+- **Pre-flight Routing**: Evaluates all required providers prior to execution start. Downgrades gracefully: `AUTO_AI` -> `ASSISTED_AI` -> `HUMAN`.
+- **Runtime Failure Fallback**: If a provider fails mid-execution (e.g. rate limit, quota exhaustion), re-routes remaining stages to a lower mode while strictly preserving previously completed artifacts (e.g. script, voice audio).
+
+## Verification Status
+
+- **Phase 0 (Foundation & Project Scaffold)**: Implemented & Unit-tested (12 tests passing).
+- **TypeScript**: Strict compilation verified (`cpe/tsconfig.json`).

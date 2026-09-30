@@ -1,0 +1,49 @@
+providers:
+  script:
+    enabled: true
+    priority:
+      - gemini
+    adapters:
+      gemini:
+        model: gemini-3.8-flash-high
+        capability: script
+      openai:
+        model: gpt-4o
+        capability: script
+  voice:
+    enabled: true
+    priority:
+      - openai-tts
+    adapters:
+      openai-tts:
+        model: gpt-4o-mini-tts
+        voice: coral
+        capability: voice
+  video:
+    enabled: false
+    priority:
+      - google-veo
+    adapters:
+      google-veo:
+        model: veo-3
+        capability: video
+  image:
+    enabled: false
+    priority: []
+    adapters: {}
+  renderer:
+    enabled: true
+    priority:
+      - ffmpeg-local
+    adapters:
+      ffmpeg-local:
+        binary: ffmpeg
+        capability: renderer
+  storage:
+    enabled: true
+    priority:
+      - local-fs
+    adapters:
+      local-fs:
+        base_path: ./artifacts
+        capability: storage
