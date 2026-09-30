@@ -436,3 +436,18 @@ export interface PipelineOutput {
   asset_manifest?: ArtifactManifest;
   error?: string | null;
 }
+
+export interface PipelineExecutionResult {
+  identity: ProductionJobIdentity;
+  router_plan: ProductionRouterPlan;
+  champion_script: ChampionScript;
+  voice_artifact: AudioArtifact;
+  assets: AssetEntry[];
+  timeline: TimelineSpec;
+  rendered_video: RenderedArtifact;
+  auto_qc: AutomatedQCResult;
+  storage_receipt: StorageReceipt;
+  manifest: ArtifactManifest;
+  human_qc_notification: unknown;
+  production_validation: ProductionValidation;
+}

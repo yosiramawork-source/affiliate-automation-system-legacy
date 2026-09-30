@@ -1,0 +1,178 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
+import * as crypto from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { ProductionPipeline, type RunPipelineInput } from "../pipeline/production-pipeline.js";
+
+function parseArgs(args: string[]): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg.startsWith("--")) {
+      const key = arg.slice(2);
+      const next = args[i + 1];
+      if (next && !next.startsWith("--")) {
+        result[key] = next;
+        i++;
+      } else {
+        result[key] = "true";
+      }
+    }
+  }
+  return result;
+}
+
+export async function main() {
+  const args = parseArgs(process.argv.slice(2));
+
+  let inputFileData: Record<string, any> = {};
+  if (args["input"] && fs.existsSync(args["input"])) {
+    try {
+      inputFileData = JSON.parse(fs.readFileSync(args["input"], "utf-8"));
+    } catch (e) {
+      console.error(`Failed to parse input file: ${args["input"]}`);
+    }
+  }
+
+  const contentVersionId =
+    args["content-version-id"] ||
+    inputFileData.content_version_id ||
+    inputFileData.aggregateId ||
+    process.env.CPE_CONTENT_VERSION_ID;
+
+  const contentId =
+    args["content-id"] ||
+    inputFileData.content_id ||
+    inputFileData.payload?.content_id ||
+    process.env.CPE_CONTENT_ID;
+
+  const accountId =
+    args["account-id"] ||
+    inputFileData.account_id ||
+    inputFileData.accountId ||
+    process.env.CPE_ACCOUNT_ID;
+
+  const productName =
+    args["product-name"] ||
+    inputFileData.brief?.product_name ||
+    inputFileData.product_name ||
+    process.env.CPE_PRODUCT_NAME ||
+    "ULANZI MT-44";
+
+  const submitToEngine =
+    args["submit"] === "true" ||
+    inputFileData.submit === true ||
+    process.env.CPE_SUBMIT_TO_ENGINE === "true";
+
+  const autoApprove =
+    args["auto-approve"] === "true" ||
+    inputFileData.auto_approve === true;
+
+  const engineBaseUrl =
+    args["engine-url"] ||
+    process.env.AFFILIATE_ENGINE_URL ||
+    "http://localhost:3000";
+
+  const internalToken =
+    args["internal-token"] ||
+    process.env.INTERNAL_API_TOKEN ||
+    "local-dev-token";
+
+  if (!contentVersionId || !contentId || !accountId) {
+    console.error(
+      JSON.stringify({
+        error: "Missing required parameters: --content-version-id, --content-id, --account-id (or via --input file)"
+      })
+    );
+    process.exit(1);
+  }
+
+  const pipeline = new ProductionPipeline({
+    baseUrl: `${engineBaseUrl}/artifacts`
+  });
+
+  const input: RunPipelineInput = {
+    accountId,
+    contentId,
+    contentVersionId,
+    productName,
+    hasPhysicalProduct: false,
+    autoApproveQCForTesting: autoApprove
+  };
+
+  try {
+    const result = await pipeline.run(input);
+
+    let engineSubmissionResult: any = null;
+    if (submitToEngine) {
+      const newVersionId = crypto.randomUUID();
+      const payload = {
+        contentId,
+        actorType: "system",
+        actorReference: "cpe-production-pipeline",
+        rawOutput: result.manifest,
+        visualCharacteristics: {
+          asset_count: result.manifest.length
+        },
+        context: {
+          accountId,
+          actorType: "system",
+          actorReference: "cpe-production-pipeline",
+          correlationId: result.identity.correlation_id,
+          idempotencyKey: `cpe:prod:${contentVersionId}:att${result.identity.attempt}`,
+          policyVersion: "content-v1"
+        }
+      };
+
+      const resp = await fetch(
+        `${engineBaseUrl}/v1/commands/content-versions/${newVersionId}/production-results`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${internalToken}`
+          },
+          body: JSON.stringify(payload)
+        }
+      );
+
+      const respJson = await resp.json();
+      engineSubmissionResult = {
+        statusCode: resp.status,
+        response: respJson
+      };
+    }
+
+    const outputPayload = {
+      status: "success",
+      pipeline_result: result,
+      engine_submission: engineSubmissionResult
+    };
+
+    if (args["output"]) {
+      const outputDir = path.dirname(path.resolve(args["output"]));
+      if (!fs.existsSync(outputDir)) {
+        fs.mkdirSync(outputDir, { recursive: true });
+      }
+      fs.writeFileSync(args["output"], JSON.stringify(outputPayload, null, 2), "utf-8");
+    }
+
+    console.log(JSON.stringify(outputPayload, null, 2));
+  } catch (err) {
+    const errorPayload = {
+      status: "error",
+      error: err instanceof Error ? err.message : String(err)
+    };
+    if (args["output"]) {
+      try {
+        fs.writeFileSync(args["output"], JSON.stringify(errorPayload, null, 2), "utf-8");
+      } catch {}
+    }
+    console.error(JSON.stringify(errorPayload));
+    process.exit(1);
+  }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
+  main();
+}

@@ -1,0 +1,121 @@
+{
+  "name": "a7-content-production-pipeline",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      },
+      "id": "cpe-sched-trigger-1",
+      "name": "Every minute",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [-1600, 200]
+    },
+    {
+      "parameters": {
+        "url": "={{$env.N8N_API_BASE_URL + '/v1/orchestration/accounts/' + $env.TELEGRAM_REVIEW_ACCOUNT_ID + '/work-items/claims'}}",
+        "method": "POST",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"consumerOrOperation\": \"workflow.production.ContentProduction\",\n  \"context\": {\n    \"accountId\": $env.TELEGRAM_REVIEW_ACCOUNT_ID,\n    \"actorType\": \"system\",\n    \"actorReference\": \"n8n-cpe-pipeline\",\n    \"correlationId\": $execution.id,\n    \"idempotencyKey\": 'cpe:lease:' + $execution.id,\n    \"policyVersion\": \"content-v1\"\n  }\n}",
+        "options": {}
+      },
+      "id": "cpe-claim-work-item",
+      "name": "Claim ContentProduction Work Item",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [-1360, 200],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "szFv6D3S17lXB9f9",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "check-work-item",
+              "leftValue": "={{$json.workItem ? $json.workItem.workItemId : ''}}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "cpe-check-has-work-item",
+      "name": "Has Work Item?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [-1120, 200]
+    },
+    {
+      "parameters": {
+        "command": "=node cpe/dist/cli/run-pipeline.js --content-version-id {{$json.workItem.aggregateId}} --content-id {{$json.workItem.payload.content_id || '7993e488-e672-446d-bf51-bae960f67b39'}} --account-id {{$env.TELEGRAM_REVIEW_ACCOUNT_ID}} --product-name 'ULANZI MT-44' --submit true"
+      },
+      "id": "cpe-execute-pipeline-cli",
+      "name": "Execute CPE Pipeline CLI",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [-880, 180]
+    }
+  ],
+  "connections": {
+    "Every minute": {
+      "main": [
+        [
+          {
+            "node": "Claim ContentProduction Work Item",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim ContentProduction Work Item": {
+      "main": [
+        [
+          {
+            "node": "Has Work Item?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Work Item?": {
+      "main": [
+        [
+          {
+            "node": "Execute CPE Pipeline CLI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

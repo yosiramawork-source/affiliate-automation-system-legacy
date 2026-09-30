@@ -67,10 +67,14 @@ export class FFmpegRenderer implements ProviderAdapter {
     const audioTrack = timeline.audio_track;
     let audioInputArg = `-f lavfi -i anullsrc=r=44100:cl=stereo`;
     if (audioTrack && audioTrack.asset_ref && fs.existsSync(audioTrack.asset_ref)) {
-      // Check if file has audio bytes or mock prefix
-      const header = fs.readFileSync(audioTrack.asset_ref, { encoding: "utf8", flag: "r" }).slice(0, 30);
-      if (!header.startsWith("MOCK_AUDIO_CONTENT")) {
+      const fileBuf = fs.readFileSync(audioTrack.asset_ref, { flag: "r" }).subarray(0, 12);
+      const isRiff = fileBuf.subarray(0, 4).toString("ascii") === "RIFF";
+      const isId3 = fileBuf.subarray(0, 3).toString("ascii") === "ID3";
+      const isMp3Sync = fileBuf[0] === 0xff && (fileBuf[1] & 0xe0) === 0xe0;
+      if (isRiff || isId3 || isMp3Sync) {
         audioInputArg = `-i "${audioTrack.asset_ref}"`;
+      } else {
+        audioInputArg = `-f lavfi -i anullsrc=r=44100:cl=stereo`;
       }
     }
 
@@ -79,21 +83,21 @@ export class FFmpegRenderer implements ProviderAdapter {
       (v) => v.asset_ref && !v.asset_ref.startsWith("color:") && fs.existsSync(v.asset_ref)
     );
 
-    let videoInputArg: string;
-    let videoFilter: string;
+    let videoInputArg = `-f lavfi -i color=c=0x0f172a:s=${width}x${height}:r=${fps}:d=${durationSec}`;
+    let videoFilter = `format=yuv420p`;
 
-    if (firstVisual) {
-      const header = fs.readFileSync(firstVisual.asset_ref, { encoding: "utf8", flag: "r" }).slice(0, 30);
-      if (header.startsWith("PRODUCT_ASSET")) {
-        videoInputArg = `-f lavfi -i color=c=0x111827:s=${width}x${height}:r=${fps}:d=${durationSec}`;
-        videoFilter = `format=yuv420p`;
-      } else {
+    if (firstVisual && fs.existsSync(firstVisual.asset_ref)) {
+      const fileBuf = fs.readFileSync(firstVisual.asset_ref, { flag: "r" }).subarray(0, 8);
+      const isJpg = fileBuf[0] === 0xff && fileBuf[1] === 0xd8 && fileBuf[2] === 0xff;
+      const isPng = fileBuf.subarray(1, 4).toString("ascii") === "PNG";
+
+      if (isJpg || isPng) {
         videoInputArg = `-loop 1 -t ${durationSec} -i "${firstVisual.asset_ref}"`;
         videoFilter = `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,format=yuv420p`;
+      } else {
+        videoInputArg = `-f lavfi -i color=c=0x111827:s=${width}x${height}:r=${fps}:d=${durationSec}`;
+        videoFilter = `format=yuv420p`;
       }
-    } else {
-      videoInputArg = `-f lavfi -i color=c=0x0f172a:s=${width}x${height}:r=${fps}:d=${durationSec}`;
-      videoFilter = `format=yuv420p`;
     }
 
     // Build FFmpeg command

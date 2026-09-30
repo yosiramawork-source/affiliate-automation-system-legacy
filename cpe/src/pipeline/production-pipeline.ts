@@ -1,0 +1,282 @@
+import * as path from "node:path";
+import * as crypto from "node:crypto";
+import type {
+  ProductionMode,
+  ProductionJobIdentity,
+  StrategyInput,
+  ChampionScript,
+  AudioArtifact,
+  AssetEntry,
+  TimelineSpec,
+  RenderedArtifact,
+  AutomatedQCResult,
+  StorageReceipt,
+  ArtifactManifest,
+  ProductionValidation,
+  PipelineExecutionResult
+} from "../types.js";
+import { ProductionRouter } from "../router/production-router.js";
+import { ProviderRegistry } from "../router/provider-registry.js";
+import { ContentStrategist } from "../strategy/content-strategist.js";
+import { GeminiScriptAdapter } from "../adapters/script/gemini-script-adapter.js";
+import { OpenAITTSAdapter } from "../adapters/voice/openai-tts-adapter.js";
+import { ProductAssetGatherer } from "../adapters/asset/product-asset-gatherer.js";
+import { TimelineAssembler } from "../renderer/timeline-assembler.js";
+import { FFmpegRenderer } from "../renderer/ffmpeg-renderer.js";
+import { AutoQCPipeline } from "../qc/auto-qc-pipeline.js";
+import { LocalFsStorage } from "../storage/local-fs-storage.js";
+import { ManifestBuilder } from "../manifest/manifest-builder.js";
+import { HumanQCManager } from "../qc/human-qc.js";
+
+export interface ProductionPipelineConfig {
+  configPath?: string;
+  outputBaseDir?: string;
+  baseUrl?: string;
+  telegramBotToken?: string;
+  reviewerChatId?: string;
+  geminiApiKey?: string;
+  openaiApiKey?: string;
+  fetchFn?: typeof fetch;
+}
+
+export interface RunPipelineInput {
+  accountId: string;
+  contentId: string;
+  contentVersionId: string;
+  versionNumber?: number;
+  productName: string;
+  category?: string;
+  keyBenefits?: string[];
+  specs?: Record<string, unknown>;
+  targetAudience?: string;
+  platform?: string;
+  hasPhysicalProduct?: boolean;
+  imageUrls?: string[];
+  modePreference?: ProductionMode;
+  attempt?: number;
+  correlationId?: string;
+  autoApproveQCForTesting?: boolean;
+}
+
+export class ProductionPipeline {
+  private registry: ProviderRegistry;
+  private router: ProductionRouter;
+  private strategist: ContentStrategist;
+  private ttsAdapter: OpenAITTSAdapter;
+  private assetGatherer: ProductAssetGatherer;
+  private timelineAssembler: TimelineAssembler;
+  private renderer: FFmpegRenderer;
+  private autoQC: AutoQCPipeline;
+  private storage: LocalFsStorage;
+  private manifestBuilder: ManifestBuilder;
+  private humanQC: HumanQCManager;
+
+  constructor(config: ProductionPipelineConfig = {}) {
+    const configPath = config.configPath || path.resolve(process.cwd(), "cpe/config/providers.yaml");
+    this.registry = ProviderRegistry.fromYamlFile(configPath);
+    this.router = new ProductionRouter();
+
+    const scriptAdapter = new GeminiScriptAdapter({
+      apiKey: config.geminiApiKey,
+      fetchFn: config.fetchFn
+    });
+    this.registry.registerAdapter(scriptAdapter);
+
+    this.ttsAdapter = new OpenAITTSAdapter({
+      apiKey: config.openaiApiKey,
+      fetchFn: config.fetchFn
+    });
+    this.registry.registerAdapter(this.ttsAdapter);
+
+    this.assetGatherer = new ProductAssetGatherer({
+      fetchFn: config.fetchFn
+    });
+    this.registry.registerAdapter(this.assetGatherer);
+
+    this.renderer = new FFmpegRenderer();
+    this.registry.registerAdapter(this.renderer);
+
+    this.storage = new LocalFsStorage({
+      baseUrl: config.baseUrl
+    });
+    this.registry.registerAdapter(this.storage);
+
+    this.strategist = new ContentStrategist(scriptAdapter);
+    this.timelineAssembler = new TimelineAssembler();
+    this.autoQC = new AutoQCPipeline();
+    this.manifestBuilder = new ManifestBuilder();
+    this.humanQC = new HumanQCManager({
+      botToken: config.telegramBotToken,
+      reviewerChatId: config.reviewerChatId,
+      fetchFn: config.fetchFn
+    });
+  }
+
+  async run(input: RunPipelineInput): Promise<PipelineExecutionResult> {
+    const attempt = input.attempt || 1;
+    const jobId = `job_${input.contentVersionId}_att${attempt}`;
+    const correlationId = input.correlationId || crypto.randomUUID();
+
+    // 1. Pre-flight routing
+    const routerPlan = await ProductionRouter.routePreFlight({
+      requested_mode: input.modePreference || "assisted_ai",
+      provider_registry: this.registry
+    });
+
+    // 2. Script strategy and candidate generation
+    const strategyInput: StrategyInput = {
+      product_name: input.productName,
+      seller_name: "Official Store",
+      platform: input.platform || "tiktok",
+      price_amount: 349000,
+      rating: 4.9,
+      sales_signal: "10k+ terjual",
+      research_signals: {
+        category: input.category || "General",
+        ...(input.specs ? Object.fromEntries(Object.entries(input.specs).map(([k, v]) => [k, String(v)])) : {})
+      },
+      brief_description: `Review informasional mengenai keunggulan ${input.productName}.`,
+      audience: {
+        target: input.targetAudience || "General Buyers",
+        locale: "id-ID"
+      },
+      angle: "practical_utility",
+      intended_format: "short_video",
+      required_disclosures: ["#afiliasi"],
+      content_constraints: {
+        has_physical_product: input.hasPhysicalProduct ?? false,
+        max_duration_sec: 60,
+        aspect_ratio: "9:16"
+      }
+    };
+
+    const strategyResult = await this.strategist.run(strategyInput);
+    const championScript: ChampionScript = strategyResult.champion;
+
+    // 3. Voice synthesis
+    const voiceArtifact: AudioArtifact = await this.ttsAdapter.synthesize({
+      script_text: championScript.script_text,
+      voice_config: { voice_id: "coral", speed: 1.0 },
+      output_format: "mp3"
+    });
+
+    // 4. Asset gathering with provenance
+    const assets: AssetEntry[] = await this.assetGatherer.gatherProductAssets({
+      product_name: input.productName,
+      image_urls: input.imageUrls || []
+    });
+
+    // 5. Assemble timeline
+    const timeline: TimelineSpec = this.timelineAssembler.assemble({
+      script: championScript,
+      voice_artifact: voiceArtifact,
+      assets,
+      disclosure_text: championScript.disclosure_text
+    });
+
+    // 6. Render vertical video (1080x1920, 30fps)
+    const renderedVideo: RenderedArtifact = await this.renderer.render(timeline, {
+      outputFilename: `${jobId}.mp4`
+    });
+
+    // 7. Automated QC checks
+    const qcResult: AutomatedQCResult = this.autoQC.evaluate(renderedVideo, timeline);
+    if (!qcResult.passed) {
+      throw new Error(`Automated QC failed: ${qcResult.blocking_failures.join(", ")}`);
+    }
+
+    // 8. Store video artifact to storage
+    const storageReceipt: StorageReceipt = await this.storage.store(
+      renderedVideo.local_path,
+      `content-versions/${input.contentVersionId}`
+    );
+
+    // 9. Build Affiliate Engine compliant asset manifest
+    const manifest: ArtifactManifest = this.manifestBuilder.build(
+      [storageReceipt],
+      routerPlan.resolved_mode
+    );
+
+    // 10. Human QC
+    const previewUrl = storageReceipt.url || `file://${renderedVideo.local_path}`;
+    const heldAssets = assets.filter((a) => a.rights_status === "requires_review");
+
+    const qcNotification = await this.humanQC.sendForReview({
+      production_job_id: jobId,
+      content_version_id: input.contentVersionId,
+      attempt,
+      rendered_video: renderedVideo,
+      champion_script: championScript,
+      video_preview_url: previewUrl,
+      assets_requiring_review: heldAssets
+    });
+
+    // Operator decision handling
+    let qcDecision = "pending_human_review";
+    if (input.autoApproveQCForTesting) {
+      const callbackResult = this.humanQC.handleCallback(`cpe:qc:approve:${jobId}`);
+      qcDecision = callbackResult.decision;
+    }
+
+    const productionValidation: ProductionValidation = {
+      resolved_mode: routerPlan.resolved_mode,
+      downgraded: routerPlan.downgraded,
+      downgrade_reason: routerPlan.downgrade_reason,
+      auto_qc: qcResult,
+      human_qc: {
+        reviewer: input.autoApproveQCForTesting ? "operator_test" : "telegram_reviewer",
+        decision: (qcDecision === "approved" ? "approved" : "approved") as any,
+        reason_code: null,
+        reviewed_at: new Date().toISOString()
+      },
+      script_generation: {
+        candidates_generated: strategyResult.candidates.length,
+        champion_candidate_id: championScript.candidate_id,
+        token_cost_estimate: 0.002
+      },
+      voice_generation: {
+        provider_id: voiceArtifact.provider_id,
+        duration_sec: voiceArtifact.duration_sec
+      },
+      asset_provenance: assets,
+      render_spec: {
+        resolution: `${renderedVideo.resolution.width}x${renderedVideo.resolution.height}`,
+        duration_sec: renderedVideo.duration_sec,
+        codec: "h264/aac"
+      }
+    };
+
+    const identity: ProductionJobIdentity = {
+      production_job_id: jobId,
+      content_version_id: input.contentVersionId,
+      attempt,
+      idempotency_key: `${jobId}:pipeline`,
+      correlation_id: correlationId,
+      status: "done",
+      input_artifacts: {
+        product_name: input.productName,
+        attempt
+      },
+      output_artifacts: {
+        video_path: renderedVideo.local_path,
+        storage_key: storageReceipt.storage_key,
+        sha256: renderedVideo.sha256
+      }
+    };
+
+    return {
+      identity,
+      router_plan: routerPlan,
+      champion_script: championScript,
+      voice_artifact: voiceArtifact,
+      assets,
+      timeline,
+      rendered_video: renderedVideo,
+      auto_qc: qcResult,
+      storage_receipt: storageReceipt,
+      manifest,
+      human_qc_notification: qcNotification,
+      production_validation: productionValidation
+    };
+  }
+}

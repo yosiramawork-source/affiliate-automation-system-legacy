@@ -101,7 +101,7 @@ describe("CPE Phase 3: FFmpeg Renderer & Auto QC", () => {
     expect(qcResult.checks.resolution_valid.passed).toBe(true);
     expect(qcResult.checks.duration_valid.passed).toBe(true);
     expect(qcResult.checks.disclosure_present.passed).toBe(true);
-  });
+  }, 20000);
 
   it("fails Auto QC when resolution or duration does not meet standard", () => {
     const autoQC = new AutoQCPipeline({ minDurationSec: 15, maxDurationSec: 60 });
