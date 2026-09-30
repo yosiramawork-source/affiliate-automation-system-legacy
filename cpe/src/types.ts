@@ -95,6 +95,49 @@ export interface RuntimeFallbackPlan extends ProductionRouterPlan {
   preserved_artifacts: string[];
 }
 
+export interface ProductTruth {
+  product_id?: string;
+  product_name: string;
+  brand?: string;
+  category: string;
+  verified_attributes: Record<string, string | number | boolean>;
+  pricing: {
+    amount: number | null;
+    currency: string;
+    formatted?: string;
+  };
+  rating: {
+    score: number | null;
+    review_count?: number;
+    formatted?: string;
+  };
+  sales_signal: string | null;
+  seller: {
+    name: string;
+    is_official: boolean;
+  };
+  permissible_angles: string[];
+  forbidden_claim_rules: string[];
+  raw_factual_summary: string;
+}
+
+export type ClaimType = "verified_factual" | "permissible_subjective" | "forbidden_claim";
+
+export interface ClaimEvaluation {
+  claim_text: string;
+  claim_type: ClaimType;
+  passed: boolean;
+  reason?: string;
+}
+
+export interface ClaimValidationResult {
+  passed: boolean;
+  score: number; // 0.0 - 10.0
+  evaluations: ClaimEvaluation[];
+  forbidden_claims_detected: string[];
+  unsupported_facts_detected: string[];
+}
+
 // Strategy & Script Types
 export interface StrategyInput {
   product_name: string;
@@ -104,6 +147,7 @@ export interface StrategyInput {
   rating: number | null;
   sales_signal: string | null;
   research_signals: Record<string, string>;
+  product_truth?: ProductTruth;
   brief_description: string;
   audience: { target: string; locale: string };
   angle: string | null;
@@ -142,6 +186,9 @@ export interface ScriptCandidate {
     information_density: number;
     disclosure_compliance: boolean;
     no_false_claims: boolean;
+    claim_validation_score?: number;
+    angle_category?: string;
+    claim_validation?: ClaimValidationResult;
   };
 }
 

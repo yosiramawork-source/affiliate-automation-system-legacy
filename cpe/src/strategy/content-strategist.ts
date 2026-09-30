@@ -5,6 +5,8 @@ import type {
   ChampionScript
 } from "../types.js";
 import type { ScriptProvider } from "../adapters/script/script-provider.js";
+import { ProductTruthAssembler } from "../truth/product-truth-assembler.js";
+import { ClaimValidator } from "../truth/claim-validator.js";
 
 export interface StrategistResult {
   strategy: ContentStrategy;
@@ -27,21 +29,44 @@ const FORBIDDEN_OWNERSHIP_PATTERNS = [
 
 export class ContentStrategist {
   private scriptProvider: ScriptProvider;
+  private truthAssembler: ProductTruthAssembler;
+  private claimValidator: ClaimValidator;
 
-  constructor(scriptProvider: ScriptProvider) {
+  constructor(
+    scriptProvider: ScriptProvider,
+    options?: { truthAssembler?: ProductTruthAssembler; claimValidator?: ClaimValidator }
+  ) {
     this.scriptProvider = scriptProvider;
+    this.truthAssembler = options?.truthAssembler || new ProductTruthAssembler();
+    this.claimValidator = options?.claimValidator || new ClaimValidator();
   }
 
   async run(input: StrategyInput): Promise<StrategistResult> {
+    // 0. Ensure ProductTruth is assembled
+    const productTruth =
+      input.product_truth ||
+      this.truthAssembler.assemble({
+        productName: input.product_name,
+        sellerName: input.seller_name,
+        priceAmount: input.price_amount,
+        rating: input.rating,
+        salesSignal: input.sales_signal,
+        specs: input.research_signals
+      });
+
     // 1. Generate creative strategy
-    const strategy = await this.scriptProvider.generateStrategy(input);
+    const strategy = await this.scriptProvider.generateStrategy({
+      ...input,
+      product_truth: productTruth
+    });
 
     // 2. Generate 3 internal candidates
     const rawCandidates = await this.scriptProvider.generateCandidates(strategy, input, 3);
 
     // 3. Automated Guardrail Inspection on Candidates
     const validatedCandidates: ScriptCandidate[] = rawCandidates.map((cand) => {
-      let noFalseClaims = true;
+      const claimResult = this.claimValidator.validate(cand, productTruth);
+      let noFalseClaims = claimResult.passed;
 
       // If no physical product, check forbidden phrases
       if (!input.content_constraints.has_physical_product) {
@@ -73,7 +98,9 @@ export class ContentStrategist {
         quality_signals: {
           ...cand.quality_signals,
           disclosure_compliance: Boolean(hasDisclosure),
-          no_false_claims: noFalseClaims
+          no_false_claims: noFalseClaims,
+          claim_validation_score: claimResult.score,
+          claim_validation: claimResult
         }
       };
     });

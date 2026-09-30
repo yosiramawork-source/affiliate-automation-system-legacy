@@ -28,6 +28,7 @@ import { AutoQCPipeline } from "../qc/auto-qc-pipeline.js";
 import { LocalFsStorage } from "../storage/local-fs-storage.js";
 import { ManifestBuilder } from "../manifest/manifest-builder.js";
 import { HumanQCManager } from "../qc/human-qc.js";
+import { ProductTruthAssembler } from "../truth/product-truth-assembler.js";
 import { VeoVideoAdapter } from "../adapters/video/veo-video-adapter.js";
 import type { VideoGenerationProvider } from "../adapters/video/video-provider.js";
 import type { VideoArtifact } from "../types.js";
@@ -140,6 +141,17 @@ export class ProductionPipeline {
    * Centralized strategy input builder reading research signals and constraints.
    */
   private buildStrategyInput(input: RunPipelineInput): StrategyInput {
+    const truthAssembler = new ProductTruthAssembler();
+    const productTruth = truthAssembler.assemble({
+      productName: input.productName,
+      category: input.category,
+      priceAmount: input.priceAmount ?? 349000,
+      rating: input.rating ?? 4.9,
+      salesSignal: input.salesSignal || "10k+ terjual",
+      sellerName: input.sellerName || "Official Store",
+      specs: input.specs ? Object.fromEntries(Object.entries(input.specs).map(([k, v]) => [k, String(v)])) : {}
+    });
+
     return {
       product_name: input.productName,
       seller_name: input.sellerName || "Official Store",
@@ -147,11 +159,12 @@ export class ProductionPipeline {
       price_amount: input.priceAmount ?? 349000,
       rating: input.rating ?? 4.9,
       sales_signal: input.salesSignal || "10k+ terjual",
+      product_truth: productTruth,
       research_signals: {
         category: input.category || "General",
         ...(input.specs ? Object.fromEntries(Object.entries(input.specs).map(([k, v]) => [k, String(v)])) : {})
       },
-      brief_description: `Review informasional mengenai keunggulan ${input.productName}.`,
+      brief_description: productTruth.raw_factual_summary,
       audience: {
         target: input.targetAudience || "General Buyers",
         locale: "id-ID"
