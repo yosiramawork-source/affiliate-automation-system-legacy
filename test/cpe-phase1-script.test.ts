@@ -85,8 +85,8 @@ describe("CPE Phase 1: Content Strategist & Guardrails", () => {
 
     const result = await strategist.run(ulanziPilotInput);
 
-    // Verify all candidates have been inspected
-    expect(result.candidates).toHaveLength(3);
+    // Verify candidates have been inspected and generated across diverse angles
+    expect(result.candidates.length).toBeGreaterThanOrEqual(10);
     expect(result.champion).toBeDefined();
 
     // Verify champion contains ZERO false ownership claims

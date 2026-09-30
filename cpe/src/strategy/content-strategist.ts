@@ -7,6 +7,7 @@ import type {
 import type { ScriptProvider } from "../adapters/script/script-provider.js";
 import { ProductTruthAssembler } from "../truth/product-truth-assembler.js";
 import { ClaimValidator } from "../truth/claim-validator.js";
+import { MultiAngleEngine } from "../creative/multi-angle-engine.js";
 
 export interface StrategistResult {
   strategy: ContentStrategy;
@@ -31,14 +32,24 @@ export class ContentStrategist {
   private scriptProvider: ScriptProvider;
   private truthAssembler: ProductTruthAssembler;
   private claimValidator: ClaimValidator;
+  private multiAngleEngine: MultiAngleEngine;
+  private candidateCount: number;
 
   constructor(
     scriptProvider: ScriptProvider,
-    options?: { truthAssembler?: ProductTruthAssembler; claimValidator?: ClaimValidator }
+    options?: {
+      truthAssembler?: ProductTruthAssembler;
+      claimValidator?: ClaimValidator;
+      multiAngleEngine?: MultiAngleEngine;
+      candidateCount?: number;
+    }
   ) {
     this.scriptProvider = scriptProvider;
     this.truthAssembler = options?.truthAssembler || new ProductTruthAssembler();
     this.claimValidator = options?.claimValidator || new ClaimValidator();
+    this.multiAngleEngine =
+      options?.multiAngleEngine || new MultiAngleEngine({ claimValidator: this.claimValidator });
+    this.candidateCount = options?.candidateCount ?? 15;
   }
 
   async run(input: StrategyInput): Promise<StrategistResult> {
@@ -60,78 +71,31 @@ export class ContentStrategist {
       product_truth: productTruth
     });
 
-    // 2. Generate 3 internal candidates
-    const rawCandidates = await this.scriptProvider.generateCandidates(strategy, input, 3);
+    // 2. Generate raw candidates across creative angles
+    const countToGenerate = (input as any).candidateCount ?? this.candidateCount;
+    const rawCandidates = await this.scriptProvider.generateCandidates(strategy, input, countToGenerate);
 
-    // 3. Automated Guardrail Inspection on Candidates
-    const validatedCandidates: ScriptCandidate[] = rawCandidates.map((cand) => {
-      const claimResult = this.claimValidator.validate(cand, productTruth);
-      let noFalseClaims = claimResult.passed;
-
-      // If no physical product, check forbidden phrases
-      if (!input.content_constraints.has_physical_product) {
-        const fullText = `${cand.hook_line} ${cand.script_text} ${cand.cta_text}`;
-        for (const pattern of FORBIDDEN_OWNERSHIP_PATTERNS) {
-          if (pattern.test(fullText)) {
-            noFalseClaims = false;
-            break;
-          }
-        }
-      }
-
-      // Check disclosure compliance
-      const hasDisclosure =
-        cand.disclosure_text &&
-        input.required_disclosures.some(
-          (req) =>
-            cand.disclosure_text.toLowerCase().includes(req.toLowerCase()) ||
-            cand.script_text.toLowerCase().includes(req.toLowerCase())
-        );
-
-      // Recalculate duration if needed (~2.5 words per second in Indonesian)
-      const wordCount = cand.script_text.trim().split(/\s+/).length;
-      const calculatedDuration = Math.round(wordCount / 2.5);
-
-      return {
-        ...cand,
-        estimated_duration_sec: calculatedDuration > 0 ? calculatedDuration : cand.estimated_duration_sec,
-        quality_signals: {
-          ...cand.quality_signals,
-          disclosure_compliance: Boolean(hasDisclosure),
-          no_false_claims: noFalseClaims,
-          claim_validation_score: claimResult.score,
-          claim_validation: claimResult
-        }
-      };
-    });
-
-    // 4. Select champion from compliant candidates
-    // Filter candidates that passed compliance gates
-    const compliantCandidates = validatedCandidates.filter(
-      (c) => c.quality_signals.no_false_claims && c.quality_signals.disclosure_compliance
+    // 3. Process candidates through MultiAngleEngine (validation, deduplication, ranking)
+    const multiAngleResult = this.multiAngleEngine.processCandidates(
+      rawCandidates,
+      productTruth,
+      input
     );
 
-    if (compliantCandidates.length === 0) {
-      throw new Error(
-        `All ${validatedCandidates.length} generated script candidates failed compliance gates (ownership/disclosure). None are eligible for champion selection.`
-      );
-    }
-
-    const champion = await this.scriptProvider.rankAndSelect(compliantCandidates);
-
     // Ensure disclosure is firmly set in champion
+    const champion = multiAngleResult.champion;
     if (!champion.disclosure_text) {
       champion.disclosure_text = input.required_disclosures[0] || "Tautan Afiliasi";
     }
 
     // Token estimate (approximate prompt + output tokens)
     const tokenCostEstimate = Math.round(
-      (JSON.stringify(input).length + JSON.stringify(validatedCandidates).length) / 4
+      (JSON.stringify(input).length + JSON.stringify(multiAngleResult.ranked_candidates).length) / 4
     );
 
     return {
       strategy,
-      candidates: validatedCandidates,
+      candidates: multiAngleResult.all_evaluated_candidates,
       champion,
       token_cost_estimate: tokenCostEstimate
     };
