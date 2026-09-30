@@ -174,4 +174,28 @@ describe("CPE Phase 3: FFmpeg Renderer & Auto QC", () => {
     });
     expect(qcShortDisclosure.checks.disclosure_present.passed).toBe(false);
   });
+
+  it("fails Auto QC audio check when file is corrupted or not a valid video", () => {
+    const corruptPath = path.resolve(process.cwd(), "cpe/output/test-corrupt-probe.mp4");
+    fs.mkdirSync(path.dirname(corruptPath), { recursive: true });
+    fs.writeFileSync(corruptPath, "not a real mp4 video content");
+
+    const autoQC = new AutoQCPipeline();
+    const artifact: RenderedArtifact = {
+      local_path: corruptPath,
+      duration_sec: 15,
+      resolution: { width: 1080, height: 1920 },
+      sha256: "b".repeat(64),
+      byte_size: 100,
+      content_type: "video/mp4"
+    };
+
+    const qcResult = autoQC.evaluate(artifact);
+    expect(qcResult.checks.audio_present.passed).toBe(false);
+    expect(qcResult.blocking_failures).toContain("Video lacks an active audio stream");
+
+    try {
+      fs.unlinkSync(corruptPath);
+    } catch {}
+  });
 });

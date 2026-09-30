@@ -73,8 +73,8 @@ export class AutoQCPipeline {
     }
 
     // 6. Audio present - probe container via ffprobe when available
-    let audioPresent = true;
-    let audioDetail = "AAC audio stream verified";
+    let audioPresent = false;
+    let audioDetail = "Audio stream not verified";
     if (fileExists && fs.existsSync(artifact.local_path)) {
       try {
         const probeOut = execSync(
@@ -90,10 +90,15 @@ export class AutoQCPipeline {
           audioDetail = "No audio stream detected in container";
           blockingFailures.push("Video lacks an active audio stream");
         }
-      } catch {
-        audioPresent = true;
-        audioDetail = "Audio stream check bypassed (mock test path or ffprobe unavailable)";
+      } catch (err) {
+        audioPresent = false;
+        audioDetail = `ffprobe audio inspection failed or stream missing: ${err instanceof Error ? err.message : String(err)}`;
+        blockingFailures.push("Video lacks an active audio stream");
       }
+    } else {
+      audioPresent = false;
+      audioDetail = "Artifact file does not exist for audio inspection";
+      blockingFailures.push("Video lacks an active audio stream");
     }
 
     // 7. Disclosure present
