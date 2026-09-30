@@ -65,4 +65,5 @@ The Production Router evaluates provider operational readiness and directs the e
 
 - **Phase 0 (Foundation & Project Scaffold)**: Implemented & Unit-tested (12 tests passing).
 - **Phase 1 (Script Generation Adapter & Content Strategist)**: Implemented & Unit-tested (6 tests passing). Default provider: Gemini 3.8 Flash High with zero-ownership guardrails for unpossessed products.
+- **Phase 2 (Voice Synthesis & Asset Gathering with Provenance)**: Implemented & Unit-tested (6 tests passing). Default voice: OpenAI TTS (`gpt-4o-mini-tts`). Provenance model enforces SHA256 checksums and `requires_review` holds for platform assets.
 - **TypeScript**: Strict compilation verified (`cpe/tsconfig.json`).

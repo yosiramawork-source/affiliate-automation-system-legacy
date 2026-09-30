@@ -10,3 +10,6 @@ yarn-debug.log*
 yarn-error.log*
 *.log
 .DS_Store
+artifacts/
+cpe/dist/
+
