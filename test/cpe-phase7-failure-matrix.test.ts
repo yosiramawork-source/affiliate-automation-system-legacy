@@ -239,15 +239,15 @@ describe("CPE Phase 7: Hardening & Failure Matrix Validation", () => {
       const result1 = await pipeline.run({
         accountId: "78ad3d9b-13fc-4125-a5ce-6f5475352652",
         contentId: "7993e488-e672-446d-bf51-bae960f67b39",
-        contentVersionId: "a577923d-add9-4a82-afdf-aafc71f2008f",
+        contentVersionId: "ver_phase7_hardening",
         productName: "ULANZI MT-44",
         attempt: 1,
         autoApproveQCForTesting: true
       });
 
-      expect(result1.identity.production_job_id).toBe("job_a577923d-add9-4a82-afdf-aafc71f2008f_att1");
+      expect(result1.identity.production_job_id).toBe("job_ver_phase7_hardening_att1");
       expect(result1.identity.attempt).toBe(1);
-      expect(result1.identity.idempotency_key).toBe("job_a577923d-add9-4a82-afdf-aafc71f2008f_att1:pipeline");
+      expect(result1.identity.idempotency_key).toBe("job_ver_phase7_hardening_att1:pipeline");
 
       // Verify cost summary tracking
       const cost = result1.production_validation.cost_summary;

@@ -2,7 +2,7 @@
 
 This guide documents the **FLOW_MANUAL** production mode in the Content Production Engine (CPE) v0.2.
 
-`FLOW_MANUAL` is the **default primary production mode** for MVP. It combines automated content strategy, script generation, and voice synthesis with manual video generation in the Google Flow UI by a human operator, followed by automated ingestion, overlay rendering, quality control, and manifest submission.
+`FLOW_MANUAL` is the **default primary production mode** for MVP. It combines automated content strategy, multi-angle script generation, and voice synthesis with manual video generation in the Google Flow UI by a human operator, followed by automated ingestion, overlay rendering, quality control, and manifest submission.
 
 ---
 
@@ -12,25 +12,30 @@ This guide documents the **FLOW_MANUAL** production mode in the Content Producti
 [Affiliate Engine / n8n]
          │
          ▼
-Phase 1: CPE Prepare Stage (`--phase prepare`)
-  ├── Content Strategy & Champion Script (Gemini 3.8 Flash High)
-  ├── Voiceover Audio Synthesis (OpenAI TTS)
-  ├── Static Product Asset Gathering & Provenance Check
-  └── Assemble & Export Flow Production Package (`flow-package.json`)
+Phase 1: CPE Prepare Stage (`npm run cpe:prepare` / `--phase prepare`)
+  ├── Product Truth Assembly (Extract pricing, specs, selling signals from DB)
+  ├── Multi-Angle Creative Engine (15–20 candidates across 10 angle taxonomy)
+  ├── Deduplication & Quality Gating (Jaccard token similarity < 0.65)
+  ├── Claim Validation & Scoring (Enforce no-false-ownership, truthful pricing)
+  ├── Champion Selection & Voiceover Synthesis (OpenAI TTS)
+  ├── Visual Asset Gathering (Validation of JPEG/PNG binary magic bytes)
+  └── Self-Contained Flow Package Generation (`cpe/output/flow-packages/<job_id>/`)
          │
          ▼ (status: awaiting_manual_generation)
 [Human Operator in Google Flow UI]
-  ├── Reads `flow_prompt` and `production_instructions`
-  ├── Pastes prompt into Google Flow UI (Zero UI Automation)
-  ├── Verifies 9:16 vertical framing, motion style, duration
-  ├── Generates video and previews
-  └── Downloads MP4 to disk (e.g. `cpe/output/flow-downloads/video.mp4`)
+  ├── Reads `prompt.txt` (clean, ready-to-paste generative prompt)
+  ├── Pastes prompt into Google Flow UI (https://labs.google/flow)
+  ├── (Optional) Uploads reference images from `assets/` subfolder
+  ├── Sets 9:16 vertical portrait format and ~15s–25s duration
+  ├── Clicks 'Generate' (Veo 3.1) and verifies visual output
+  └── Downloads rendered MP4 to disk
          │
          ▼
-Phase 2: CPE Finalize Stage (`--phase finalize --video-path <path>`)
+Phase 2: CPE Finalize Stage (`npm run cpe:finalize -- --package="<path>" --video="<path>"`)
+  ├── Package Auto-Detection (Reads script and voice from package, no re-synthesis)
   ├── Flow Video Ingestion (Container/Codec probe via ffprobe + SHA256)
-  ├── FFmpeg Overlay Rendering (Burns `#afiliasi` disclosure + syncs audio)
-  ├── Automated QC Pipeline (9 Gates: resolution, duration, disclosure, audio, sha256)
+  ├── FFmpeg Overlay Rendering (Burns `#afiliasi` disclosure + syncs voiceover audio)
+  ├── Automated QC Pipeline (9 Gates: resolution, duration, disclosure, audio stream via ffprobe, sha256)
   ├── Storage Persistence (`storage_key`, SHA256 verified)
   ├── Telegram Human QC Review Notification (Approve / Reject / Regenerate)
   └── Affiliate Engine Manifest Submission (`sourceType: assisted_production`)
@@ -113,44 +118,27 @@ The package is serialized to `artifacts/flow-packages/flow-pkg-<contentVersionId
 ## 3. CLI Usage
 
 ### Phase 1: Prepare Stage
-Runs strategy, script generation, voice synthesis, asset gathering, and generates the Flow production package:
+Runs strategy, script generation, voice synthesis, asset gathering, and generates the self-contained package folder:
 ```bash
-node cpe/dist/cli/run-pipeline.js \
-  --phase prepare \
-  --content-version-id <UUID> \
-  --content-id <UUID> \
-  --account-id <UUID> \
-  --product-name "ULANZI MT-44"
+npm run cpe:prepare -- \
+  --content-version-id=a577923d-add9-4a82-afdf-aafc71f2008f \
+  --content-id=7993e488-e672-446d-bf51-bae960f67b39 \
+  --account-id=78ad3d9b-13fc-4125-a5ce-6f5475352652 \
+  --product-name="ULANZI MT-44"
 ```
 Output:
 - Job status: `flow_package_ready` / `awaiting_manual_generation`.
-- `FlowProductionPackage` exported to `artifacts/flow-packages/`.
+- Package folder created at `cpe/output/flow-packages/<job_id>/` with `assets/`, `audio/`, `prompt.txt`, `flow-production-package.json`, `manifest.json`, and `production-instructions.txt`.
 
 ### Phase 2: Finalize Stage
-Ingests the manual MP4 downloaded from Google Flow, renders `#afiliasi` overlay, runs Auto QC, human review, and submits manifest:
+Ingests the manual MP4 downloaded from Google Flow, renders `#afiliasi` overlay, runs Auto QC (with real audio stream check), human review, and submits manifest:
 ```bash
-node cpe/dist/cli/run-pipeline.js \
-  --phase finalize \
-  --video-path /path/to/downloaded-flow-video.mp4 \
-  --content-version-id <UUID> \
-  --content-id <UUID> \
-  --account-id <UUID> \
-  --product-name "ULANZI MT-44" \
-  --submit true
+npm run cpe:finalize -- \
+  --package="cpe/output/flow-packages/job_a577923d-add9-4a82-afdf-aafc71f2008f_att1" \
+  --video="path/to/downloaded-video.mp4" \
+  --submit=true
 ```
-
-### Combined / Streamlined End-to-End
-When an operator already has the video path:
-```bash
-node cpe/dist/cli/run-pipeline.js \
-  --mode flow_manual \
-  --video-path /path/to/downloaded-flow-video.mp4 \
-  --content-version-id <UUID> \
-  --content-id <UUID> \
-  --account-id <UUID> \
-  --product-name "ULANZI MT-44" \
-  --submit true
-```
+*(The `--package` parameter automatically loads all context, voiceover, and script from the package, avoiding re-synthesis).*
 
 ---
 
