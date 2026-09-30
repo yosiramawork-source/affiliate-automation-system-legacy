@@ -334,6 +334,16 @@ export interface HumanQCDecision {
   timestamp: string;
 }
 
+export interface CostSummary {
+  tokens_used?: number;
+  script_cost_usd: number;
+  voice_cost_usd: number;
+  video_cost_usd: number;
+  render_duration_ms: number;
+  storage_bytes: number;
+  total_cost_usd: number;
+}
+
 export interface ProductionValidation {
   resolved_mode: string;
   downgraded: boolean;
@@ -355,6 +365,7 @@ export interface ProductionValidation {
     duration_sec: number;
     codec: string;
   };
+  cost_summary?: CostSummary;
 }
 
 // Durable Production Job Identity
