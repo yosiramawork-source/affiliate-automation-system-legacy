@@ -53,6 +53,9 @@ providers:
   video:
     enabled: true
     priority: [google-veo]
+    adapters:
+      google-veo:
+        model: veo-3.1-generate-preview
 ```
 
 ## Production Router

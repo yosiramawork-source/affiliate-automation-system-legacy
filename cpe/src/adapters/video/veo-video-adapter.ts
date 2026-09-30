@@ -34,7 +34,7 @@ export class VeoVideoAdapter implements VideoGenerationProvider {
     this.apiKey = options.apiKey || process.env.VEO_API_KEY || process.env.GEMINI_API_KEY;
     this.apiEndpoint =
       options.apiEndpoint || "https://generativelanguage.googleapis.com/v1beta/models";
-    this.modelName = options.modelName || "veo-2.0-generate-001";
+    this.modelName = options.modelName || "veo-3.1-generate-preview";
     this.outputDir =
       options.outputDir || path.resolve(process.cwd(), "artifacts/temp");
     this.fetchFn = options.fetchFn || fetch;
@@ -57,7 +57,12 @@ export class VeoVideoAdapter implements VideoGenerationProvider {
       // Check quota / model availability endpoint
       const res = await this.fetchFn(
         `${this.apiEndpoint}/${this.modelName}?key=${this.apiKey}`,
-        { method: "GET" }
+        {
+          method: "GET",
+          headers: {
+            "x-goog-api-key": this.apiKey
+          }
+        }
       );
 
       if (res.status === 429) {
@@ -87,7 +92,7 @@ export class VeoVideoAdapter implements VideoGenerationProvider {
       return {
         state: "available",
         quota_remaining: 100,
-        detail: "Veo video generation available"
+        detail: `Veo video generation model ${this.modelName} available`
       };
     } catch (err: any) {
       return {
@@ -106,15 +111,21 @@ export class VeoVideoAdapter implements VideoGenerationProvider {
 
     try {
       const prompt = `Vertical 9:16 product video for ${input.script.hook_line}. Script: ${input.script.script_text}`;
+      const duration = Math.min(input.style.duration_target_sec || 8, 8);
       const res = await this.fetchFn(
-        `${this.apiEndpoint}/${this.modelName}:predictVideo?key=${this.apiKey}`,
+        `${this.apiEndpoint}/${this.modelName}:predictLongRunning?key=${this.apiKey}`,
         {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": this.apiKey
+          },
           body: JSON.stringify({
-            prompt,
-            aspectRatio: "9:16",
-            durationSeconds: input.style.duration_target_sec || 15
+            instances: [{ prompt }],
+            parameters: {
+              aspectRatio: "9:16",
+              durationSeconds: duration
+            }
           })
         }
       );
@@ -135,7 +146,7 @@ export class VeoVideoAdapter implements VideoGenerationProvider {
         return {
           status: "processing",
           job_id: data.name,
-          estimated_seconds_remaining: 30
+          estimated_seconds_remaining: 60
         };
       }
 
@@ -158,8 +169,14 @@ export class VeoVideoAdapter implements VideoGenerationProvider {
     }
 
     try {
+      const baseUrl = this.apiEndpoint.replace(/\/models$/, "");
       const res = await this.fetchFn(
-        `https://generativelanguage.googleapis.com/v1beta/${jobId}?key=${this.apiKey}`
+        `${baseUrl}/${jobId}?key=${this.apiKey}`,
+        {
+          headers: {
+            "x-goog-api-key": this.apiKey
+          }
+        }
       );
       if (!res.ok) {
         return {
@@ -191,7 +208,10 @@ export class VeoVideoAdapter implements VideoGenerationProvider {
       }
 
       // Download and save generated video
-      const videoUri = data.response?.videoUri;
+      const videoUri =
+        data.response?.generated_videos?.[0]?.video?.uri ||
+        data.response?.generatedVideos?.[0]?.video?.uri ||
+        data.response?.videoUri;
       if (!videoUri) {
         throw new Error("Veo completed but no videoUri provided in response");
       }
@@ -208,7 +228,7 @@ export class VeoVideoAdapter implements VideoGenerationProvider {
         local_path: targetPath,
         sha256: hash,
         byte_size: videoBuffer.byteLength,
-        duration_sec: 15,
+        duration_sec: 8,
         content_type: "video/mp4",
         source_type: "ai_generated",
         provider_id: this.providerId

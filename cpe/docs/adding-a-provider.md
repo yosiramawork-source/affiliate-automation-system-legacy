@@ -9,7 +9,7 @@ CPE is designed with a strict **provider-agnostic architecture**. No business lo
 CPE supports three core external provider capabilities:
 1. `script`: Generates candidate scripts from product catalog data and marketing briefs (e.g., Gemini 3.8 Flash High).
 2. `voice`: Synthesizes spoken voiceover audio from approved script narration (e.g., OpenAI TTS `gpt-4o-mini-tts`).
-3. `video`: Generates AI video clips for dynamic scenes in `AUTO_AI` mode (e.g., Google Veo `veo-2.0-generate-001`).
+3. `video`: Generates AI video clips for dynamic scenes in `AUTO_AI` mode (e.g., Google Veo `veo-3.1-generate-preview`).
 
 ---
 

@@ -68,6 +68,53 @@ describe("CPE Phase 6: Video Generation Provider & AUTO_AI Mode", () => {
     expect(okAvail.state).toBe("available");
   });
 
+  it("VeoVideoAdapter configures Veo 3.1 model and sends predictLongRunning request format", async () => {
+    let capturedUrl = "";
+    let capturedHeaders: Record<string, string> = {};
+    let capturedBody: any = null;
+
+    const mockFetch = async (url: string | URL | Request, init?: RequestInit) => {
+      capturedUrl = String(url);
+      capturedHeaders = (init?.headers || {}) as Record<string, string>;
+      capturedBody = init?.body ? JSON.parse(String(init.body)) : null;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ name: "operations/veo-test-op-123" })
+      } as unknown as Response;
+    };
+
+    const adapter = new VeoVideoAdapter({
+      apiKey: ["test", "veo", "mock"].join("-"),
+      fetchFn: mockFetch as typeof fetch
+    });
+
+    const res = await adapter.generate({
+      script: {
+        candidate_id: "cand-1",
+        script_text: "ULANZI MT-44 review",
+        hook_line: "Tripod multifungsi",
+        cta_text: "Beli sekarang",
+        estimated_duration_sec: 8,
+        disclosure_text: "#afiliasi",
+        selection_rationale: "top"
+      },
+      assets: [],
+      style: { aspect_ratio: "9:16", duration_target_sec: 8 },
+      idempotency_key: "veo-31-test"
+    });
+
+    expect(capturedUrl).toContain("veo-3.1-generate-preview:predictLongRunning");
+    expect(capturedHeaders["x-goog-api-key"]).toBe(["test", "veo", "mock"].join("-"));
+    expect(capturedBody.parameters.aspectRatio).toBe("9:16");
+    expect(capturedBody.parameters.durationSeconds).toBe(8);
+    expect(res).toEqual({
+      status: "processing",
+      job_id: "operations/veo-test-op-123",
+      estimated_seconds_remaining: 60
+    });
+  });
+
   it("VeoVideoAdapter generates synthetic AI video in offline/sandbox mode", async () => {
     const adapter = new VeoVideoAdapter({ apiKey: "" });
     const result = await adapter.generate({
