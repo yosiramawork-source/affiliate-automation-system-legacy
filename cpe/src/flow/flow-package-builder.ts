@@ -19,6 +19,7 @@ export interface FlowPackageBuildInput {
   voice_artifact: AudioArtifact;
   assets: AssetEntry[];
   content_strategy?: ContentStrategy;
+  candidates_count?: number;
   output_dir?: string;
 }
 
@@ -119,6 +120,7 @@ export class FlowPackageBuilder {
       aspect_ratio: "9:16",
       target_resolution: "1080x1920",
       champion_script,
+      candidates_generated: input.candidates_count,
       flow_generation_prompt: flowGenerationPrompt,
       scene_plan: scenePlan,
       asset_requirements: assetRequirements,

@@ -76,6 +76,29 @@ describe("CPE Phase 1: Script Generation Adapter (Gemini)", () => {
     expect(champion.script_text).toBeDefined();
     expect(champion.selection_rationale).toContain("champion");
   });
+
+  it("generates generic product-agnostic candidates without hardcoded tripod terms", async () => {
+    const adapter = new GeminiScriptAdapter();
+    const genericInput: StrategyInput = {
+      ...ulanziPilotInput,
+      product_name: "Ergonomic Mechanical Keyboard",
+      seller_name: "TechGear Official Store",
+      price_amount: 850000,
+      rating: 4.8,
+      sales_signal: "5000+"
+    };
+    const strategy = await adapter.generateStrategy(genericInput);
+    const candidates = await adapter.generateCandidates(strategy, genericInput, 20);
+
+    expect(candidates).toHaveLength(20);
+    for (const cand of candidates) {
+      expect(cand.script_text).toContain("Ergonomic Mechanical Keyboard");
+      expect(cand.script_text.toLowerCase()).not.toContain("tripod");
+      expect(cand.script_text.toLowerCase()).not.toContain("teleskopik");
+      expect(cand.script_text.toLowerCase()).not.toContain("holder hp");
+      expect(cand.script_text.toLowerCase()).not.toContain("tongsis");
+    }
+  });
 });
 
 describe("CPE Phase 1: Content Strategist & Guardrails", () => {

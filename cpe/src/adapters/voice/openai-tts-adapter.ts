@@ -151,6 +151,7 @@ export class OpenAITTSAdapter implements VoiceProvider {
 
     const wordCount = text.trim().split(/\s+/).length;
     const durationSec = Math.max(1, Math.round(wordCount / 2.5));
+    const estimatedCost = Number(((text.length / 1000) * 0.015).toFixed(4)) || 0.001;
 
     return {
       local_path: localPath,
@@ -160,7 +161,7 @@ export class OpenAITTSAdapter implements VoiceProvider {
       content_type: format === "wav" ? "audio/wav" : "audio/mpeg",
       source_type: "ai_generated",
       provider_id: this.providerId,
-      cost_estimate: 0.0
+      cost_estimate: estimatedCost
     };
   }
 }

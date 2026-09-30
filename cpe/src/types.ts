@@ -546,6 +546,7 @@ export interface FlowProductionPackage {
   aspect_ratio: "9:16";
   target_resolution: "1080x1920";
   champion_script: ChampionScript;
+  candidates_generated?: number;
   flow_generation_prompt: string;
   scene_plan: FlowShotItem[];
   asset_requirements: FlowAssetRequirement[];

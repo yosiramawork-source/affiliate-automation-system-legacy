@@ -251,7 +251,7 @@ export class GeminiScriptAdapter implements ScriptProvider {
       hook_approach: "social_proof_and_utility",
       narrative_voice: isPhysical ? "hands_on_reviewer" : "informed_curator",
       key_selling_points: [
-        `${input.product_name} extendable design for versatile mobile vlogging`,
+        `${input.product_name} desain fungsional dan praktis untuk kebutuhan harian`,
         `Rating ${input.rating ?? "tinggi"} dengan ${input.sales_signal ?? "banyak"} ulasan pembeli positif`
       ],
       disclosure_placement: "bottom_overlay_and_cta",
@@ -271,6 +271,9 @@ export class GeminiScriptAdapter implements ScriptProvider {
   ): ScriptCandidate[] {
     const isPhysical = input.content_constraints.has_physical_product;
     const disclosure = input.required_disclosures[0] || "Tautan Afiliasi";
+    const seller = input.seller_name || "Official Store";
+    const ratingStr = input.rating !== null && input.rating !== undefined ? `${input.rating}` : "tinggi";
+    const salesStr = input.sales_signal || "banyak";
 
     const baseList: Array<{
       id: string;
@@ -285,8 +288,8 @@ export class GeminiScriptAdapter implements ScriptProvider {
       {
         id: "cand-1-social-proof",
         angle: "social_proof_curation",
-        hook: `Banyak vloggers cari tripod ringkas tapi kokoh? Ini data kepuasan pembeli ${input.product_name}.`,
-        body: `Bagi kreator konten yang butuh tripod multifungsi, ${input.product_name} ini sudah dinilai ${input.rating ?? "4.9"} oleh lebih dari ${input.sales_signal ?? "1000+"} pembeli di Shopee. Desain extendable memudahkan sudut pengambilan video secara stabil tanpa perlu tripod besar. Informasi penawaran dan spesifikasi lengkap tersedia di tautan keranjang.`,
+        hook: `Banyak yang cari produk berkualitas untuk kebutuhan harian? Ini data kepuasan pembeli ${input.product_name}.`,
+        body: `Bagi yang butuh solusi andal dan praktis, ${input.product_name} ini sudah dinilai ${ratingStr} oleh lebih dari ${salesStr} pembeli di ${seller}. Ulasan pembeli mencatat kepuasan tinggi terhadap fungsi dan kualitasnya. Informasi penawaran dan spesifikasi lengkap tersedia di tautan keranjang.`,
         cta: `Cek detail spesifikasi dan promo di tautan keranjang.`,
         dur: 25,
         hookStr: 88,
@@ -295,8 +298,8 @@ export class GeminiScriptAdapter implements ScriptProvider {
       {
         id: "cand-2-problem-solution",
         angle: "problem_solution",
-        hook: `Sering repot bawa tripod besar saat bepergian? Simak solusi dari ${input.product_name}.`,
-        body: `Merekam video stabil saat bepergian sering kali terkendala tripod yang berat. Data ulasan pembeli menunjukkan ${input.product_name} menawarkan tiang teleskopik ringan dengan holder ponsel terintegrasi. Ulasan pembeli mencatat stabilitas yang baik untuk smartphone standar. Cek tautan tertera untuk ketersediaan stok resmi.`,
+        hook: `Sering kesulitan menemukan produk yang pas untuk rutinitas harian? Simak solusi dari ${input.product_name}.`,
+        body: `Menjalankan aktivitas harian sering terkendala peralatan yang kurang optimal. Data ulasan menunjukkan ${input.product_name} menawarkan kepraktisan dan kinerja yang terbukti membantu penggunanya. Cek tautan tertera untuk ketersediaan stok resmi.`,
         cta: `Lihat ketersediaan produk resmi di link deskripsi.`,
         dur: 24,
         hookStr: 85,
@@ -305,8 +308,8 @@ export class GeminiScriptAdapter implements ScriptProvider {
       {
         id: "cand-3-feature-deepdive",
         angle: "feature_deepdive",
-        hook: `Tripod HP extendable dengan rating tinggi: bedah fitur ${input.product_name}.`,
-        body: `Dengan rating ${input.rating ?? "4.9"} dari seller ${input.seller_name}, ${input.product_name} menjadi pilihan populer untuk mobile vlogging. Fitur utama mencakup ketinggian yang dapat disesuaikan hingga 149cm dan kepala putar 360 derajat. Tautan produk afiliasi tersedia untuk cek harga terkini.`,
+        hook: `Produk dengan rating tinggi dan ulasan positif: bedah keunggulan ${input.product_name}.`,
+        body: `Dengan rating ${ratingStr} dari seller ${seller}, ${input.product_name} menjadi pilihan populer bagi banyak konsumen. Desain fungsional dan material berkualitas menjadikannya andalan. Tautan produk afiliasi tersedia untuk cek harga terkini.`,
         cta: `Kunjungi tautan toko resmi untuk cek harga terkini.`,
         dur: 23,
         hookStr: 84,
@@ -315,8 +318,8 @@ export class GeminiScriptAdapter implements ScriptProvider {
       {
         id: "cand-4-comparison-alternative",
         angle: "comparison_alternative",
-        hook: `Kenapa kreator lebih memilih ${input.product_name} dibanding tripod konvensional?`,
-        body: `Tripod biasa membutuhkan holder HP terpisah yang rawan hilang. ${input.product_name} hadir dengan desain 2-in-1 cerdas di mana holder terpasang langsung di plat. Efisiensi ini membuat proses setup video jauh lebih cepat dan praktis.`,
+        hook: `Kenapa pembeli lebih memilih ${input.product_name} dibanding opsi konvensional lainnya?`,
+        body: `Banyak produk sejenis kurang memperhatikan kemudahan penggunaan. ${input.product_name} hadir dengan desain cerdas yang efisien dan praktis digunakan setiap saat.`,
         cta: `Pelajari perbandingannya langsung di etalase resmi.`,
         dur: 22,
         hookStr: 83,
@@ -325,9 +328,9 @@ export class GeminiScriptAdapter implements ScriptProvider {
       {
         id: "cand-5-beginner-guide",
         angle: "beginner_guide",
-        hook: `Baru mau mulai bikin video TikTok? Ini tripod pemula paling direkomendasikan.`,
-        body: `Untuk pemula, pengoperasian ${input.product_name} sangat ramah. Cukup buka ketiga kakinya, tarik tiang teleskopik sesuai tinggi yang diinginkan, dan jepitkan smartphone Anda. Stabil tanpa perlu pengaturan teknis rumit.`,
-        cta: `Cek harga pemula di link keranjang berikut.`,
+        hook: `Baru pertama kali mau mencoba? Ini rekomendasi terbaik untuk memulai dengan ${input.product_name}.`,
+        body: `Untuk pemula, pengoperasian ${input.product_name} sangat ramah dan mudah dipahami. Penggunaan langsung tanpa konfigurasi rumit membuat aktivitas harian jadi lebih lancar.`,
+        cta: `Cek penawaran pemula di link keranjang berikut.`,
         dur: 21,
         hookStr: 86,
         infoDen: 80
@@ -335,8 +338,8 @@ export class GeminiScriptAdapter implements ScriptProvider {
       {
         id: "cand-6-expert-workflow",
         angle: "expert_workflow",
-        hook: `Beralih dari tongsis biasa ke studio portabel dengan ${input.product_name}.`,
-        body: `Kreator profesional membutuhkan fleksibilitas sudut kamera. ${input.product_name} berfungsi ganda sebagai selfie stick dan tripod berdiri kokoh. Sangat ideal untuk live streaming berjam-jam maupun pengambilan video b-roll sinematik.`,
+        hook: `Tingkatkan efisiensi aktivitas Anda ke level berikutnya bersama ${input.product_name}.`,
+        body: `Pengguna berpengalaman membutuhkan keandalan tinggi. ${input.product_name} mendukung produktivitas secara konsisten dan tangguh digunakan dalam jangka panjang.`,
         cta: `Dapatkan produk original lewat tautan terverifikasi.`,
         dur: 26,
         hookStr: 87,
@@ -345,9 +348,9 @@ export class GeminiScriptAdapter implements ScriptProvider {
       {
         id: "cand-7-portability-lifestyle",
         angle: "portability_lifestyle",
-        hook: `Tripod ringkas 30-an sentimeter yang muat masuk tas harian Anda!`,
-        body: `Saat dilipat, ukuran ${input.product_name} sangat compact sehingga mudah dibawa ke mana saja tanpa menyita ruang. Sahabat sempurna untuk vlogging jalan-jalan, ngopi, atau bekerja di coffee shop.`,
-        cta: `Cek promo ongkir gratis di tautan berikut.`,
+        hook: `Desain ringkas dan praktis yang siap menemani gaya hidup aktif Anda!`,
+        body: `Ukuran ${input.product_name} dirancang ergonomis sehingga mudah dibawa atau ditempatkan di mana saja tanpa menyita ruang. Sahabat sempurna untuk aktivitas harian dan mobilitas tinggi.`,
+        cta: `Cek promo ongkir hemat di tautan berikut.`,
         dur: 20,
         hookStr: 89,
         infoDen: 79
@@ -355,8 +358,8 @@ export class GeminiScriptAdapter implements ScriptProvider {
       {
         id: "cand-8-value-roi",
         angle: "value_roi",
-        hook: `Cari tripod berkualitas tinggi dengan harga ramah kantong? Ini jawabannya.`,
-        body: `Dibanding membeli monopod dan tripod terpisah, ${input.product_name} memberikan nilai investasi terbaik untuk content creator. Rating ${input.rating ?? "4.9"} membuktikan kepuasan konsumen terhadap material kokohnya.`,
+        hook: `Cari produk berkualitas dengan nilai investasi terbaik untuk kantong Anda? Ini pilihannya.`,
+        body: `Memberikan kualitas maksimal di kelasnya, ${input.product_name} menawarkan rasio harga dan manfaat yang seimbang. Rating ${ratingStr} membuktikan kepuasan nyata para pembeli.`,
         cta: `Cek voucher diskon toko di keranjang sekarang.`,
         dur: 22,
         hookStr: 82,
@@ -365,8 +368,8 @@ export class GeminiScriptAdapter implements ScriptProvider {
       {
         id: "cand-9-objection-handling",
         angle: "objection_handling",
-        hook: `Takut HP jatuh saat tripod ditarik maksimal? Simak faktanya di sini.`,
-        body: `Banyak yang ragu dengan kestabilan tripod extendable. Kaki ${input.product_name} dirancang dengan rentang lebar dan pengunci presisi yang menahan bobot ponsel secara mantap tanpa goyang.`,
+        hook: `Ragu apakah produk ini benar-benar sesuai ekspektasi? Simak faktanya di sini.`,
+        body: `Banyak yang menanyakan keandalan jangka panjang. Pengujian dan testimoni pembeli membuktikan daya tahan ${input.product_name} yang konsisten untuk pemakaian rutin.`,
         cta: `Buktikan ulasan pembeli lainnya di link produk.`,
         dur: 24,
         hookStr: 90,
@@ -375,9 +378,9 @@ export class GeminiScriptAdapter implements ScriptProvider {
       {
         id: "cand-10-curiosity-hook",
         angle: "curiosity_hook",
-        hook: `Ada fitur rahasia di kepala tripod ${input.product_name} yang jarang orang tahu!`,
-        body: `Mount ponsel di atas tripod ${input.product_name} ini bisa dilipat menjadi dudukan cold shoe standar untuk memasang mic wireless atau lampu mini LED. Satu alat untuk setup audio dan visual lengkap.`,
-        cta: `Lihat detail fitur unik ini di keranjang kuning.`,
+        hook: `Ada alasan kuat mengapa ${input.product_name} selalu ramai dibicarakan dan dicari pembeli!`,
+        body: `Keunggulan detail pada ${input.product_name} ini menjadikannya solusi multifungsi yang jarang ditemukan pada produk sejenis. Satu produk untuk berbagai kemudahan.`,
+        cta: `Lihat detail fitur unik ini di keranjang belanja.`,
         dur: 23,
         hookStr: 92,
         infoDen: 87
@@ -385,8 +388,8 @@ export class GeminiScriptAdapter implements ScriptProvider {
       {
         id: "cand-11-social-proof-2",
         angle: "social_proof_curation",
-        hook: `Mengapa ${input.product_name} berhasil tembus ribuan penjualan di marketplace?`,
-        body: `Konsistensi rating ${input.rating ?? "4.9"} bukan kebetulan. Ribuan ulasan pembeli memuji kepraktisan mekanisme kunci tiang dan durabilitas engsel putarnya yang awet digunakan harian.`,
+        hook: `Mengapa ${input.product_name} berhasil meraih ribuan ulasan positif dari pembeli?`,
+        body: `Konsistensi rating ${ratingStr} untuk ${input.product_name} bukan kebetulan. Ribuan ulasan pembeli memuji kepraktisan dan daya tahannya yang awet digunakan harian.`,
         cta: `Cek testimoni pembeli selengkapnya di tautan toko.`,
         dur: 24,
         hookStr: 86,
@@ -395,8 +398,8 @@ export class GeminiScriptAdapter implements ScriptProvider {
       {
         id: "cand-12-problem-solution-2",
         angle: "problem_solution",
-        hook: `Lengan pegal karena megang HP terus saat nonton atau live streaming?`,
-        body: `Gunakan ${input.product_name} sebagai desktop stand kokoh di meja kerja Anda. Sesuaikan sudut kemiringan layar dengan nyaman tanpa perlu menumpuk buku lagi.`,
+        hook: `Sering merasa tidak puas dengan pilihan sebelumnya? Coba beralih ke ${input.product_name}.`,
+        body: `Gunakan ${input.product_name} untuk mengatasi kendala yang sering Anda temui. Solusi praktis yang langsung terasa manfaatnya sejak hari pertama.`,
         cta: `Pesan sekarang lewat tautan afiliasi resmi.`,
         dur: 21,
         hookStr: 83,
@@ -405,8 +408,8 @@ export class GeminiScriptAdapter implements ScriptProvider {
       {
         id: "cand-13-feature-deepdive-2",
         angle: "feature_deepdive",
-        hook: `Detail material dan daya tahan tiang teleskopik ${input.product_name}.`,
-        body: `Dibuat dari kombinasi ABS berkualitas tinggi dan aluminium kokoh, tripod ini tahan aus dan tidak mudah longgar meski sering dipanjangkan hingga 149cm setiap hari.`,
+        hook: `Detail material dan kualitas pembuatan yang ada pada ${input.product_name}.`,
+        body: `Dibuat dengan standar bahan teruji dan presisi, ${input.product_name} dirancang tahan aus dan kokoh untuk mendukung kebutuhan harian Anda secara optimal.`,
         cta: `Simak spesifikasi bahan lengkap di link etalase.`,
         dur: 22,
         hookStr: 81,
@@ -415,8 +418,8 @@ export class GeminiScriptAdapter implements ScriptProvider {
       {
         id: "cand-14-comparison-alternative-2",
         angle: "comparison_alternative",
-        hook: `Mau beli tongsis atau tripod berdiri? Kenapa tidak keduanya dalam satu alat?`,
-        body: `${input.product_name} menggabungkan kenyamanan pegangan monopod saat bergerak dengan kestabilan tripod berkaki tiga saat statis. Hemat tempat dan lebih efisien.`,
+        hook: `Bingung memilih produk yang tepat? Ketahui nilai tambah dari ${input.product_name}.`,
+        body: `${input.product_name} menggabungkan fungsionalitas esensial dengan kemudahan pemakaian harian. Lebih hemat waktu dan memberikan hasil memuaskan.`,
         cta: `Dapatkan produk original lewat link di bawah.`,
         dur: 23,
         hookStr: 85,
@@ -425,8 +428,8 @@ export class GeminiScriptAdapter implements ScriptProvider {
       {
         id: "cand-15-beginner-guide-2",
         angle: "beginner_guide",
-        hook: `Trik mudah menghasilkan video tanpa goyang bagi kreator pemula.`,
-        body: `Kunci rekaman stabil adalah tumpuan yang solid. Pasang smartphone pada ${input.product_name}, kunci posisi horisontal atau vertikal, dan video Anda langsung terlihat lebih profesional.`,
+        hook: `Langkah simpel untuk mendapatkan hasil terbaik sejak penggunaan pertama.`,
+        body: `Kunci kenyamanan adalah desain yang intuitif. Dengan ${input.product_name}, Anda dapat langsung merasakan manfaat optimal tanpa proses belajar yang rumit.`,
         cta: `Cek penawaran terbaik hari ini di keranjang.`,
         dur: 22,
         hookStr: 84,
@@ -435,8 +438,8 @@ export class GeminiScriptAdapter implements ScriptProvider {
       {
         id: "cand-16-expert-workflow-2",
         angle: "expert_workflow",
-        hook: `Optimalkan produksi video pendek Anda dengan sudut pandang mata burung.`,
-        body: `Berkat tiang yang bisa dipanjangkan hingga hampir 1.5 meter, ${input.product_name} memungkinkan pengambilan shot atas yang dramatis untuk video unboxing dan tutorial masak.`,
+        hook: `Optimalkan hasil kerja Anda dengan perlengkapan yang teruji andal.`,
+        body: `Dukungan performa yang stabil membuat ${input.product_name} cocok untuk Anda yang menginginkan standar kualitas tinggi dalam setiap aktivitas.`,
         cta: `Kunjungi tautan toko resmi untuk cek ketersediaan.`,
         dur: 25,
         hookStr: 88,
@@ -445,9 +448,9 @@ export class GeminiScriptAdapter implements ScriptProvider {
       {
         id: "cand-17-portability-lifestyle-2",
         angle: "portability_lifestyle",
-        hook: `Perlengkapan wajib buat kalian yang suka hiking dan bikin video outdoor!`,
-        body: `Bobotnya yang ringan dan ukuran ringkas membuat ${input.product_name} mudah diselipkan pada saku samping tas punggung Anda. Siap rekam momen alam kapan pun dibutuhkan.`,
-        cta: `Lihat opsi warna dan varian di link deskripsi.`,
+        hook: `Perlengkapan esensial buat Anda yang aktif dan dinamis setiap hari!`,
+        body: `Bobot yang pas dan bentuk yang ringkas membuat ${input.product_name} mudah dibawa bepergian ke mana saja sesuai kebutuhan aktivitas Anda.`,
+        cta: `Lihat opsi dan varian di link deskripsi.`,
         dur: 23,
         hookStr: 87,
         infoDen: 82
@@ -455,9 +458,9 @@ export class GeminiScriptAdapter implements ScriptProvider {
       {
         id: "cand-18-value-roi-2",
         angle: "value_roi",
-        hook: `Alasan mengapa tripod ini layak menjadi perlengkapan ngonten pertama Anda.`,
-        body: `Dengan banderol harga terjangkau di kisaran 300 ribuan, fitur terintegrasi yang ditawarkan ${input.product_name} memberikan fungsionalitas yang setara gear berharga jutaan.`,
-        cta: `Cek harga diskon terbarunya di keranjang kuning.`,
+        hook: `Alasan mengapa ${input.product_name} ini layak masuk keranjang belanja Anda hari ini.`,
+        body: `Dengan penawaran harga yang sebanding dengan manfaatnya, fungsionalitas yang ditawarkan ${input.product_name} memberikan kepuasan investasi yang nyata.`,
+        cta: `Cek harga diskon terbarunya di tautan keranjang.`,
         dur: 24,
         hookStr: 85,
         infoDen: 85
@@ -465,9 +468,9 @@ export class GeminiScriptAdapter implements ScriptProvider {
       {
         id: "cand-19-objection-handling-2",
         angle: "objection_handling",
-        hook: `Apakah holder tripod ini muat untuk HP berukuran besar dengan casing tebal?`,
-        body: `Klem holder ${input.product_name} memiliki rentang bukaan lebar dengan bantalan silikon pelindung yang mencengkeram erat ponsel besar tanpa menggores bodi perangkat.`,
-        cta: `Buktikan kecocokan tipe HP Anda di etalase resmi.`,
+        hook: `Apakah ${input.product_name} benar-benar awet dan cocok untuk pemakaian jangka panjang?`,
+        body: `Material berkualitas dan finishing rapi pada ${input.product_name} memberikan perlindungan dan ketahanan optimal dalam berbagai kondisi pemakaian.`,
+        cta: `Buktikan kecocokan produk ini di etalase resmi.`,
         dur: 23,
         hookStr: 89,
         infoDen: 84
@@ -475,8 +478,8 @@ export class GeminiScriptAdapter implements ScriptProvider {
       {
         id: "cand-20-curiosity-hook-2",
         angle: "curiosity_hook",
-        hook: `Apa yang membuat tripod ${input.product_name} ini selalu viral di kalangan content creator?`,
-        body: `Kombinasi desain kompak ${input.product_name}, fleksibilitas tinggi, dan kepraktisan tanpa part lepas-pasang adalah alasan tripod ini menjadi andalan para pembuat konten di berbagai platform.`,
+        hook: `Apa rahasia di balik popularitas ${input.product_name} di kalangan pengguna?`,
+        body: `Kombinasi desain elegan ${input.product_name}, efisiensi tinggi, dan kepraktisan penggunaan adalah alasan produk ini terus menjadi pilihan utama.`,
         cta: `Cek ulasan lengkap dan order di tautan resmi.`,
         dur: 24,
         hookStr: 91,

@@ -147,9 +147,9 @@ export class ProductionPipeline {
     const productTruth = truthAssembler.assemble({
       productName: input.productName,
       category: input.category,
-      priceAmount: input.priceAmount ?? 349000,
-      rating: input.rating ?? 4.9,
-      salesSignal: input.salesSignal || "10k+ terjual",
+      priceAmount: input.priceAmount ?? null,
+      rating: input.rating ?? null,
+      salesSignal: input.salesSignal || null,
       sellerName: input.sellerName || "Official Store",
       specs: input.specs ? Object.fromEntries(Object.entries(input.specs).map(([k, v]) => [k, String(v)])) : {}
     });
@@ -158,9 +158,9 @@ export class ProductionPipeline {
       product_name: input.productName,
       seller_name: input.sellerName || "Official Store",
       platform: input.platform || "tiktok",
-      price_amount: input.priceAmount ?? 349000,
-      rating: input.rating ?? 4.9,
-      sales_signal: input.salesSignal || "10k+ terjual",
+      price_amount: input.priceAmount ?? null,
+      rating: input.rating ?? null,
+      sales_signal: input.salesSignal || null,
       product_truth: productTruth,
       research_signals: {
         category: input.category || "General",
@@ -224,7 +224,8 @@ export class ProductionPipeline {
       champion_script: championScript,
       voice_artifact: voiceArtifact,
       assets,
-      content_strategy: strategyResult.strategy
+      content_strategy: strategyResult.strategy,
+      candidates_count: strategyResult.candidates.length
     });
 
     // Save package and human-readable instructions to disk
@@ -295,9 +296,10 @@ export class ProductionPipeline {
     let championScript = input.championScript;
     let voiceArtifact = input.voiceArtifact;
     let assets = input.assets || [];
+    let loadedPkgData: any = input.flowPackage || null;
 
     // If preparedPackagePath is provided and components are missing, load from package
-    if (input.preparedPackagePath && (!championScript || !voiceArtifact)) {
+    if (input.preparedPackagePath && (!championScript || !voiceArtifact || !loadedPkgData)) {
       try {
         const pkgDir = fs.statSync(input.preparedPackagePath).isDirectory()
           ? input.preparedPackagePath
@@ -309,6 +311,7 @@ export class ProductionPipeline {
 
         if (fs.existsSync(pkgPath)) {
           const pkgData = JSON.parse(fs.readFileSync(pkgPath, "utf-8"));
+          loadedPkgData = pkgData;
           if (pkgData.champion_script && !championScript) {
             championScript = pkgData.champion_script;
           }
@@ -433,9 +436,9 @@ export class ProductionPipeline {
         reviewed_at: new Date().toISOString()
       },
       script_generation: {
-        candidates_generated: 3,
+        candidates_generated: loadedPkgData?.candidates_generated ?? (championScript ? 1 : 0),
         champion_candidate_id: championScript.candidate_id,
-        token_cost_estimate: 0.002
+        token_cost_estimate: Number(((championScript.script_text.length / 4) * 0.0000015).toFixed(6)) || 0.002
       },
       voice_generation: {
         provider_id: voiceArtifact.provider_id,
@@ -448,13 +451,22 @@ export class ProductionPipeline {
         codec: "h264/aac"
       },
       cost_summary: {
-        tokens_used: 1250,
-        script_cost_usd: 0.002,
-        voice_cost_usd: 0.001,
+        tokens_used: Math.round(championScript.script_text.length / 4) + 200,
+        script_cost_usd: Number(((championScript.script_text.length / 4) * 0.0000015).toFixed(6)) || 0.001,
+        voice_cost_usd: (voiceArtifact.cost_estimate && voiceArtifact.cost_estimate > 0)
+          ? voiceArtifact.cost_estimate
+          : (Number((voiceArtifact.duration_sec * 0.0001).toFixed(4)) || 0.001),
         video_cost_usd: 0.0,
         render_duration_ms: Math.round(renderedVideo.duration_sec * 100),
         storage_bytes: storageReceipt.byte_size,
-        total_cost_usd: 0.003
+        total_cost_usd: Number(
+          (
+            (Number(((championScript.script_text.length / 4) * 0.0000015).toFixed(6)) || 0.001) +
+            ((voiceArtifact.cost_estimate && voiceArtifact.cost_estimate > 0)
+              ? voiceArtifact.cost_estimate
+              : (Number((voiceArtifact.duration_sec * 0.0001).toFixed(4)) || 0.001))
+          ).toFixed(4)
+        )
       }
     };
 
@@ -688,14 +700,22 @@ export class ProductionPipeline {
         codec: "h264/aac"
       },
       cost_summary: {
-        tokens_used: 1250,
-        script_cost_usd: 0.002,
-        voice_cost_usd: 0.001,
+        tokens_used: Math.round(championScript.script_text.length / 4) + 200,
+        script_cost_usd: strategyResult.token_cost_estimate ?? 0.002,
+        voice_cost_usd: (voiceArtifact.cost_estimate && voiceArtifact.cost_estimate > 0)
+          ? voiceArtifact.cost_estimate
+          : (Number((voiceArtifact.duration_sec * 0.0001).toFixed(4)) || 0.001),
         video_cost_usd: resolvedMode === "auto_ai" ? 0.05 : 0.0,
         render_duration_ms: Math.round(renderedVideo.duration_sec * 100),
         storage_bytes: storageReceipt.byte_size,
         total_cost_usd: Number(
-          (0.002 + 0.001 + (resolvedMode === "auto_ai" ? 0.05 : 0.0)).toFixed(4)
+          (
+            (strategyResult.token_cost_estimate ?? 0.002) +
+            ((voiceArtifact.cost_estimate && voiceArtifact.cost_estimate > 0)
+              ? voiceArtifact.cost_estimate
+              : (Number((voiceArtifact.duration_sec * 0.0001).toFixed(4)) || 0.001)) +
+            (resolvedMode === "auto_ai" ? 0.05 : 0.0)
+          ).toFixed(4)
         )
       }
     };
