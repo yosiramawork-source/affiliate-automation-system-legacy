@@ -163,5 +163,33 @@ describe("Phase 2B: Product Truth Assembler & Claim Validator", () => {
       expect(result.unsupported_facts_detected.length).toBeGreaterThanOrEqual(1);
       expect(result.unsupported_facts_detected[0]).toContain("Price in script (Rp50000) differs significantly");
     });
+
+    it("verifies permissible angles in ProductTruth match the 10 creative angles", () => {
+      expect(sampleTruth.permissible_angles).toHaveLength(10);
+      expect(sampleTruth.permissible_angles).toContain("social_proof_curation");
+      expect(sampleTruth.permissible_angles).toContain("problem_solution");
+      expect(sampleTruth.permissible_angles).toContain("feature_deepdive");
+      expect(sampleTruth.permissible_angles).toContain("curiosity_hook");
+    });
+
+    it("catches sejagad superlative regex explicitly", () => {
+      const scriptWithSejagad: ScriptCandidate = {
+        candidate_id: "cand-sejagad",
+        hook_line: "Paling hebat sejagad raya!",
+        script_text: "Produk ini paling sempurna sejagad tanpa kompromi.",
+        cta_text: "Beli sekarang!",
+        estimated_duration_sec: 15,
+        disclosure_text: "#afiliasi",
+        quality_signals: {
+          hook_strength: 8,
+          information_density: 7,
+          disclosure_compliance: true,
+          no_false_claims: false
+        }
+      };
+      const result = validator.validate(scriptWithSejagad, sampleTruth);
+      expect(result.passed).toBe(false);
+      expect(result.forbidden_claims_detected.some((c) => c.includes("Unverified superlative"))).toBe(true);
+    });
   });
 });

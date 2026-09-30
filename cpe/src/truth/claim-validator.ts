@@ -19,7 +19,7 @@ export class ClaimValidator {
   private static readonly FORBIDDEN_SUPERLATIVE_PATTERNS: RegExp[] = [
     /\b(nomor\s+satu|terbaik)\s+di\s+(dunia|jagad|bumi)\b/i,
     /\banti\s+(rusak|patah|hancur)\s+(selamanya|seumur\s+hidup)\b/i,
-    /\bpaling\s+(hebat|bagus|sempurna)\s+sejapad\b/i,
+    /\bpaling\s+(hebat|bagus|sempurna)\s+(sejagad|sejapad)\b/i,
     /\btanpa\s+tandingan\s+di\s+dunia\b/i
   ];
 

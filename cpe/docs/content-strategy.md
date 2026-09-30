@@ -7,7 +7,7 @@ The Script Generation subsystem takes an approved research brief, enriches it wi
 ## Core Principles
 
 1. **One Champion Target**: The system generates 15–20 candidate concepts internally across 10 angles, deduplicates them (Jaccard similarity < 0.65), filters them to >=10 quality-gated variations, and selects exactly one champion script using multi-factor ranking. Human operators do not write or pick between dozens of scripts.
-2. **Product Truth Separation**: Facts (pricing, rating, specs, sales signals, permissible angles, and forbidden claims) are strictly assembled by `ProductTruthAssembler` from database and research signals before script generation.
+2. **Product Truth Separation**: Facts (pricing, rating, specs, sales signals, permissible angles, and forbidden claims) are strictly assembled by `ProductTruthAssembler` from caller inputs and research signals (in-memory assembly, decoupling CPE media engine from direct database connections).
 3. **Claim Validation & No-Physical-Access Guardrail**: When `has_physical_product: false`:
    - Persona is strictly restricted to `informed_curator`.
    - First-person ownership claims (e.g., "saya sudah pakai 2 tahun", "punya saya", "baru saya beli") are actively scanned and rejected by `ClaimValidator`.

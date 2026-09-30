@@ -56,14 +56,16 @@ export class ProductTruthAssembler {
     const isOfficial = sellerName.toLowerCase().includes("official");
 
     const permissibleAngles = [
+      "social_proof_curation",
       "problem_solution",
-      "feature_focus",
-      "use_case_vlogging",
-      "value_budget",
-      "beginner_friendly",
-      "portability_travel",
-      "creator_workflow",
-      "practical_comparison"
+      "feature_deepdive",
+      "comparison_alternative",
+      "beginner_guide",
+      "expert_workflow",
+      "portability_lifestyle",
+      "value_roi",
+      "objection_handling",
+      "curiosity_hook"
     ];
 
     const forbiddenClaimRules = [

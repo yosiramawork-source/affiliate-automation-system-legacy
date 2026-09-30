@@ -18,6 +18,19 @@ export type AngleTaxonomy =
   | "social_proof_curation"
   | "curiosity_hook";
 
+export const CREATIVE_ANGLES: readonly AngleTaxonomy[] = [
+  "social_proof_curation",
+  "problem_solution",
+  "feature_deepdive",
+  "comparison_alternative",
+  "beginner_guide",
+  "expert_workflow",
+  "portability_lifestyle",
+  "value_roi",
+  "objection_handling",
+  "curiosity_hook"
+] as const;
+
 export interface MultiAngleEngineOptions {
   similarityThreshold?: number; // default 0.65
   maxPerAngle?: number; // default 2
