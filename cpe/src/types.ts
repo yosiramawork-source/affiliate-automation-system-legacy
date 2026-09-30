@@ -297,6 +297,8 @@ export interface StorageReceipt {
   storage_key: string;
   sha256: string;
   byte_size: number;
+  content_type?: string;
+  url?: string;
   verified: boolean;
 }
 
@@ -305,7 +307,7 @@ export interface ManifestItem {
   storageKey: string;
   sha256: string;
   byteSize: number;
-  contentType: "video/mp4";
+  contentType: string;
   sourceType: "assisted_production" | "human_upload";
   rightsReference?: string;
 }
@@ -318,6 +320,18 @@ export interface HumanQCRecord {
   decision: "approved" | "rejected" | "regenerate";
   reason_code: string | null;
   reviewed_at: string;
+}
+
+export interface HumanQCDecision {
+  decision: "approved" | "rejected" | "regenerate";
+  action: "approve" | "reject" | "regenerate";
+  job_id: string;
+  reason_code?: string;
+  notes?: string;
+  content_version_id?: string;
+  next_attempt?: number;
+  new_production_job_id?: string;
+  timestamp: string;
 }
 
 export interface ProductionValidation {
