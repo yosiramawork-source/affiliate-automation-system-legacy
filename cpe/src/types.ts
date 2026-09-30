@@ -19,7 +19,7 @@ export type ProviderState =
   | "disabled"
   | "unavailable";
 
-export type ProductionMode = "auto_ai" | "assisted_ai" | "human";
+export type ProductionMode = "flow_manual" | "auto_ai" | "assisted_ai" | "human";
 
 export interface ProviderAvailability {
   state: ProviderState;
@@ -60,7 +60,8 @@ export interface ProvidersConfig {
 }
 
 export interface FallbackPolicy {
-  auto_ai_fallback: "assisted_ai";
+  flow_manual_fallback: "assisted_ai";
+  auto_ai_fallback: "flow_manual" | "assisted_ai";
   assisted_ai_fallback: "human";
   human_fallback: null;
 }
@@ -380,6 +381,9 @@ export interface ProductionJobIdentity {
     | "scripting"
     | "asset_gathering"
     | "generating"
+    | "flow_package_ready"
+    | "awaiting_external_video"
+    | "ingesting"
     | "rendering"
     | "auto_qc"
     | "human_qc"
@@ -445,6 +449,7 @@ export interface PipelineOutput {
   storage_receipt?: StorageReceipt | null;
   production_validation?: ProductionValidation;
   asset_manifest?: ArtifactManifest;
+  flow_package?: FlowProductionPackage;
   error?: string | null;
 }
 
@@ -454,11 +459,53 @@ export interface PipelineExecutionResult {
   champion_script: ChampionScript;
   voice_artifact: AudioArtifact;
   assets: AssetEntry[];
-  timeline: TimelineSpec;
-  rendered_video: RenderedArtifact;
-  auto_qc: AutomatedQCResult;
-  storage_receipt: StorageReceipt;
-  manifest: ArtifactManifest;
-  human_qc_notification: unknown;
-  production_validation: ProductionValidation;
+  timeline?: TimelineSpec;
+  rendered_video?: RenderedArtifact;
+  auto_qc?: AutomatedQCResult;
+  storage_receipt?: StorageReceipt;
+  manifest?: ArtifactManifest;
+  human_qc_notification?: unknown;
+  production_validation?: ProductionValidation;
+  flow_package?: FlowProductionPackage;
+}
+
+// Flow Production Package Types
+export interface FlowShotItem {
+  shot_index: number;
+  segment_title: string;
+  duration_sec: number;
+  visual_prompt: string;
+  camera_movement: string;
+  narration_text: string;
+}
+
+export interface FlowAssetRequirement {
+  asset_id: string;
+  source_reference: string;
+  local_path: string;
+  provenance: {
+    source_type: AssetSourceType;
+    rights_status: RightsStatus;
+  };
+}
+
+export interface FlowProductionPackage {
+  package_id: string;
+  production_job_id: string;
+  content_version_id: string;
+  product_name: string;
+  aspect_ratio: "9:16";
+  target_resolution: "1080x1920";
+  champion_script: ChampionScript;
+  flow_generation_prompt: string;
+  scene_plan: FlowShotItem[];
+  asset_requirements: FlowAssetRequirement[];
+  voice_audio_path: string;
+  disclosure: {
+    required: boolean;
+    text: string;
+    placement: string;
+  };
+  production_instructions: string[];
+  created_at: string;
 }

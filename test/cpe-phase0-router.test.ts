@@ -297,4 +297,72 @@ describe("CPE Phase 0: Production Router Pre-flight & Fallback", () => {
     expect(fallbackPlan.fallback_from_stage).toBe("voice");
     expect(fallbackPlan.preserved_artifacts).toEqual(["champion_script"]);
   });
+
+  it("routes FLOW_MANUAL correctly: does not require video provider and downgrades to HUMAN if script/voice missing", async () => {
+    // Operational script, voice, renderer, storage (no video provider needed)
+    const registry = setupRegistryWithStates({
+      script: "available",
+      voice: "available",
+      renderer: "available",
+      storage: "available"
+    });
+
+    const plan = await ProductionRouter.routePreFlight({
+      requested_mode: "flow_manual",
+      provider_registry: registry
+    });
+
+    expect(plan.resolved_mode).toBe("flow_manual");
+    expect(plan.downgraded).toBe(false);
+    expect(plan.provider_assignments.script).toBe("gemini");
+    expect(plan.provider_assignments.voice).toBe("openai-tts");
+    expect(plan.provider_assignments.video).toBeNull();
+    expect(plan.provider_assignments.renderer).toBe("ffmpeg-local");
+
+    // When voice is missing, downgrades to human
+    const brokenRegistry = setupRegistryWithStates({
+      script: "available",
+      voice: "unavailable",
+      renderer: "available",
+      storage: "available"
+    });
+
+    const brokenPlan = await ProductionRouter.routePreFlight({
+      requested_mode: "flow_manual",
+      provider_registry: brokenRegistry
+    });
+
+    expect(brokenPlan.resolved_mode).toBe("human");
+    expect(brokenPlan.downgraded).toBe(true);
+    expect(brokenPlan.downgrade_reason).toBe("critical_providers_unavailable");
+  });
+
+  it("handles runtime failure fallback from FLOW_MANUAL to HUMAN preserving artifacts", () => {
+    const initialPlan = {
+      resolved_mode: "flow_manual" as const,
+      downgraded: false,
+      downgrade_reason: null,
+      provider_assignments: {
+        script: "gemini",
+        voice: "openai-tts",
+        video: null,
+        image: null,
+        renderer: "ffmpeg-local",
+        storage: "local-fs"
+      }
+    };
+
+    const fallbackPlan = ProductionRouter.routeRuntimeFallback({
+      current_plan: initialPlan,
+      failed_stage: "voice",
+      failure_reason: "TTS synthesis failed",
+      provider_states: {},
+      completed_artifacts: ["champion_script"]
+    });
+
+    expect(fallbackPlan.resolved_mode).toBe("human");
+    expect(fallbackPlan.downgraded).toBe(true);
+    expect(fallbackPlan.fallback_from_stage).toBe("voice");
+    expect(fallbackPlan.preserved_artifacts).toEqual(["champion_script"]);
+  });
 });

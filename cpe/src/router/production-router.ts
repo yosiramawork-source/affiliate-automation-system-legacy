@@ -12,9 +12,10 @@ export interface ProductionRouterInput {
   requested_mode: ProductionMode;
   provider_registry: ProviderRegistry;
   fallback_policy?: {
-    auto_ai_fallback: "assisted_ai";
-    assisted_ai_fallback: "human";
-    human_fallback: null;
+    flow_manual_fallback?: "assisted_ai";
+    auto_ai_fallback?: "assisted_ai" | "flow_manual";
+    assisted_ai_fallback?: "human";
+    human_fallback?: null;
   };
 }
 
@@ -44,6 +45,36 @@ export class ProductionRouter {
       renderer: rendererOp ? checks.renderer.providerId : null,
       storage: storageOp ? checks.storage.providerId : null
     };
+
+    if (requested_mode === "flow_manual") {
+      // FLOW_MANUAL requires script, voice, renderer. Video generation is handled manually in Google Flow.
+      if (scriptOp && voiceOp && rendererOp) {
+        return {
+          resolved_mode: "flow_manual",
+          downgraded: false,
+          downgrade_reason: null,
+          provider_assignments: {
+            ...assignments,
+            video: null
+          }
+        };
+      }
+
+      // Critical AI providers missing -> downgrade to human
+      return {
+        resolved_mode: "human",
+        downgraded: true,
+        downgrade_reason: "critical_providers_unavailable",
+        provider_assignments: {
+          script: null,
+          voice: null,
+          video: null,
+          image: null,
+          renderer: assignments.renderer,
+          storage: assignments.storage
+        }
+      };
+    }
 
     if (requested_mode === "auto_ai") {
       if (scriptOp && voiceOp && videoOp && rendererOp) {
@@ -162,9 +193,13 @@ export class ProductionRouter {
       };
     }
 
-    // If failed in script, voice, asset, or render, or already in assisted_ai:
+    // If failed in script, voice, asset, or render, or in flow_manual / assisted_ai:
     // Fallback to human production.
-    if (current_plan.resolved_mode === "auto_ai" || current_plan.resolved_mode === "assisted_ai") {
+    if (
+      current_plan.resolved_mode === "auto_ai" ||
+      current_plan.resolved_mode === "flow_manual" ||
+      current_plan.resolved_mode === "assisted_ai"
+    ) {
       return {
         resolved_mode: "human",
         downgraded: true,

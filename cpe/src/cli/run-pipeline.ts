@@ -78,6 +78,24 @@ export async function main() {
     process.env.INTERNAL_API_TOKEN ||
     "local-dev-token";
 
+  const externalVideoPath =
+    args["video-path"] ||
+    args["video"] ||
+    inputFileData.video_path ||
+    inputFileData.external_video_path;
+
+  const phase = (args["phase"] ||
+    inputFileData.phase ||
+    (externalVideoPath ? "finalize" : undefined)) as
+    | "prepare"
+    | "finalize"
+    | "full"
+    | undefined;
+
+  const modePreference = (args["mode"] ||
+    inputFileData.mode ||
+    (externalVideoPath || phase === "prepare" ? "flow_manual" : undefined)) as any;
+
   if (!contentVersionId || !contentId || !accountId) {
     console.error(
       JSON.stringify({
@@ -97,14 +115,17 @@ export async function main() {
     contentVersionId,
     productName,
     hasPhysicalProduct: false,
-    autoApproveQCForTesting: autoApprove
+    autoApproveQCForTesting: autoApprove,
+    phase,
+    externalVideoPath,
+    modePreference
   };
 
   try {
     const result = await pipeline.run(input);
 
     let engineSubmissionResult: any = null;
-    if (submitToEngine) {
+    if (submitToEngine && result.manifest) {
       const newVersionId = crypto.randomUUID();
       const payload = {
         contentId,

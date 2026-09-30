@@ -71,7 +71,7 @@
     },
     {
       "parameters": {
-        "command": "=node cpe/dist/cli/run-pipeline.js --content-version-id {{$json.workItem.aggregateId}} --content-id {{$json.workItem.payload.content_id || '7993e488-e672-446d-bf51-bae960f67b39'}} --account-id {{$env.TELEGRAM_REVIEW_ACCOUNT_ID}} --product-name 'ULANZI MT-44' --submit true"
+        "command": "=node cpe/dist/cli/run-pipeline.js --content-version-id {{$json.workItem.aggregateId}} --content-id {{$json.workItem.payload.content_id || '7993e488-e672-446d-bf51-bae960f67b39'}} --account-id {{$env.TELEGRAM_REVIEW_ACCOUNT_ID}} --product-name 'ULANZI MT-44' {{ $json.workItem.payload && $json.workItem.payload.video_path ? '--phase finalize --video-path ' + $json.workItem.payload.video_path + ' --submit true' : '--phase prepare' }}"
       },
       "id": "cpe-execute-pipeline-cli",
       "name": "Execute CPE Pipeline CLI",
