@@ -124,14 +124,14 @@ npm run cpe:prepare -- \
   --content-version-id=a577923d-add9-4a82-afdf-aafc71f2008f \
   --content-id=7993e488-e672-446d-bf51-bae960f67b39 \
   --account-id=78ad3d9b-13fc-4125-a5ce-6f5475352652 \
-  --product-name="ULANZI MT-44"
+  --product-name="Wireless Earbuds Pro"
 ```
 Output:
 - Job status: `flow_package_ready` / `awaiting_manual_generation`.
 - Package folder created at `cpe/output/flow-packages/<job_id>/` with `assets/`, `audio/`, `prompt.txt`, `flow-production-package.json`, `manifest.json`, and `production-instructions.txt`.
 
 ### Phase 2: Finalize Stage
-Ingests the manual MP4 downloaded from Google Flow, renders `#afiliasi` overlay, runs Auto QC (with real audio stream check), human review, and submits manifest:
+Ingests the manual MP4 downloaded from Google Flow, burns `#afiliasi` visual overlay via FFmpeg `drawtext`, runs Auto QC (with strict ffprobe real audio stream check), human review, and submits manifest:
 ```bash
 npm run cpe:finalize -- \
   --package="cpe/output/flow-packages/job_a577923d-add9-4a82-afdf-aafc71f2008f_att1" \

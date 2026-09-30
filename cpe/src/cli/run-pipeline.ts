@@ -93,7 +93,7 @@ export async function main() {
     inputFileData.brief?.product_name ||
     inputFileData.product_name ||
     process.env.CPE_PRODUCT_NAME ||
-    "ULANZI MT-44";
+    "Sample Product";
 
   const submitToEngine =
     args["submit"] === "true" ||

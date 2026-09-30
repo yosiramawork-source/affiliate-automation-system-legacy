@@ -20,7 +20,7 @@ The Script Generation subsystem takes an approved research brief, enriches it wi
 ## Flow
 
 ```
-Approved Brief + DB Product Record
+Approved Brief + Input Signals (Price, Rating, Seller, Specs)
      │
      ▼
 [ProductTruthAssembler]

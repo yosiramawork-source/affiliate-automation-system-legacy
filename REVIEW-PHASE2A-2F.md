@@ -257,3 +257,27 @@ Setiap run menghasilkan file di `artifacts/`, `cpe/output/`, `cpe/artifacts/`. T
    - Buat integration tests dengan API mock yang realistic
    - Implementasikan artifact cleanup
    - Sinkronkan permissible_angles dengan AngleTaxonomy
+
+---
+
+## F. STATUS REMEDIASI (IMPLEMENTATION-PLAN-PHASE2-FIXES.md)
+
+Seluruh 14 temuan review (C-1 s/d C-14) telah selesai diimplementasikan, diuji, dan diverifikasi:
+
+| Temuan | Severity | Phase | Commit Hash | Status Remediasi |
+|--------|----------|-------|-------------|------------------|
+| **C-1** | CRITICAL | FIX-A | `30ac418` | **FIXED**: Impor `* as fs from "node:fs"` ditambahkan di `production-pipeline.ts` dan tipe `voiceArtifact` diselaraskan. |
+| **C-2** | CRITICAL | FIX-A | `30ac418` | **FIXED**: Script `npm run typecheck` diperbarui di `package.json` untuk menjalankan pemeriksaan root `tsconfig.json` dan `cpe/tsconfig.json`. |
+| **C-3** | CRITICAL | FIX-B | `3160782` | **FIXED**: Filter video FFmpeg `drawtext` diterapkan untuk membakar `#afiliasi` ke pixel MP4; Auto QC disclosure check default ke `false` jika metadata/durasi tidak valid. |
+| **C-4** | HIGH | FIX-C | `ae69ed2` | **FIXED**: Catch block ffprobe di `auto-qc-pipeline.ts` diubah; ketiadaan stream audio atau error probing dipastikan menghasilkan blocking failure (`audioPresent = false`). |
+| **C-5** | HIGH | FIX-E | `375766c` | **FIXED**: Dokumentasi di `content-strategy.md` dan `README.md` diklarifikasi bahwa `ProductTruthAssembler` melakukan in-memory assembly dari sinyal input riset untuk decoupling dari DB langsung. |
+| **C-6** | HIGH | FIX-D | `ff0908c` | **FIXED**: 20 offline script candidates di `gemini-script-adapter.ts` digenerikkan penuh dengan parameter produk dinamis, menghilangkan hardcoded pilot ULANZI/tripod. |
+| **C-7** | MEDIUM | FIX-D | `ff0908c` | **FIXED**: Metrik `cost_summary` (token dan voice USD) dihitung secara dinamis dari panjang skrip dan durasi audio riil. |
+| **C-8** | MEDIUM | FIX-A/D | `30ac418`, `ff0908c` | **FIXED**: `candidates_generated` disimpan pada manifest Flow Package dan dibaca saat finalize; tipe `AssetSourceType` diperluas dengan `"assisted_production"`. |
+| **C-9** | MEDIUM | FIX-E | `375766c` | **FIXED**: Regex typo `sejapad` di `claim-validator.ts` dikoreksi menjadi `(sejagad\|sejapad)`. |
+| **C-10** | MEDIUM | FIX-F | `d17f12b` | **FIXED**: Magic bytes GIF (`47 49 46 38`) ditambahkan ke `isValidImageBuffer` di `product-asset-gatherer.ts` dan format MIME `image/gif` didukung. |
+| **C-11** | MEDIUM | FIX-F | `d17f12b` | **FIXED**: Dead code `FORBIDDEN_OWNERSHIP_PATTERNS` di `content-strategist.ts` dihapus. |
+| **C-12** | MEDIUM | FIX-G | `b22bbfa` | **FIXED**: `FileIdempotencyStore` diimplementasikan dan diintegrasikan pada `ProductionPipeline` untuk menolak eksekusi ganda dengan key yang sama. |
+| **C-13** | MEDIUM | FIX-E | `375766c` | **FIXED**: `permissible_angles` di `ProductTruthAssembler` diselaraskan 100% dengan 10 taksonomi sudut kreatif `CREATIVE_ANGLES`. |
+| **C-14** | LOW->MED | FIX-F | `d17f12b` | **FIXED**: Seluruh silent catch blocks di codebase CPE telah dilengkapi warning logging terstruktur (`[CPE][<module>]`). |
+

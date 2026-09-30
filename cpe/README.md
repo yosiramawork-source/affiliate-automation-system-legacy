@@ -89,6 +89,15 @@ The Production Router evaluates provider operational readiness and directs the e
 - **Phase 2C (Multi-Angle Creative Engine)**: Generation of 15–20 candidates across 10 angle taxonomy, Jaccard token similarity deduplication (< 0.65), quality gating to >=10 unique variations, and multi-factor champion ranking.
 - **Phase 2D (Reference Asset System)**: Strict binary image magic bytes verification (JPEG/PNG/WEBP), prevention of fake text files, and deterministic FFmpeg 1080x1080 card fallback.
 - **Phase 2E (Self-Contained Package & Ergonomic Delivery)**: Fully portable package workspace (`assets/`, `audio/`, `prompt.txt`, `manifest.json`, `production-instructions.txt`), and ergonomic CLI runner (`npm run cpe:prepare` & `npm run cpe:finalize`).
-- **Phase 2F (E2E Verification & Documentation)**: End-to-end verified with live ULANZI MT-44 package preparation and finalization.
+- **Phase 2F (E2E Verification & Documentation)**: End-to-end verified with live package preparation and finalization.
+- **Phase FIX-A to FIX-H (Post-Phase 2 Review Remediation)**: Comprehensive remediation of all review findings:
+  - FIX-A: Integrated CPE and root TypeScript compilation (`npm run typecheck`).
+  - FIX-B: Physically burned `#afiliasi` visual disclosure overlay using FFmpeg `drawtext` filter with dark contrast border.
+  - FIX-C: Hardened Auto QC audio stream verification; ffprobe failure or missing audio stream strictly fails gate without silent bypass.
+  - FIX-D: Product-agnostic 20 offline script candidates with dynamic token/audio cost summary and candidate count tracking.
+  - FIX-E: Corrected superlative regex typo (`sejagad`), synchronized 10-angle creative taxonomy across assembler and creative engine, and clarified in-memory truth assembly.
+  - FIX-F: Full GIF magic bytes (`47 49 46 38`) support, eliminated dead regex code in `ContentStrategist`, and structured warning logging across all catch blocks.
+  - FIX-G: Integrated `FileIdempotencyStore` for pipeline duplicate execution enforcement across prepare, finalize, and full runs.
+  - FIX-H: Complete documentation update and 8-point verification checklist passed.
 - **TypeScript**: Strict compilation verified (`cpe/tsconfig.json` & root `tsconfig.json` 0 errors).
-- **Overall Test Suite**: 32 test files, 151 tests passing (100% PASS).
+- **Overall Test Suite**: 32 test files, 159 tests passing (100% PASS).
