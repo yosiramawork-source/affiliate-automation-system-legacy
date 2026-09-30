@@ -35,6 +35,7 @@ import type { VideoGenerationProvider } from "../adapters/video/video-provider.j
 import type { VideoArtifact } from "../types.js";
 import { FlowPackageBuilder } from "../flow/flow-package-builder.js";
 import { FlowVideoIngestion } from "../flow/flow-ingestion.js";
+import { IdempotencyStore, FileIdempotencyStore } from "./idempotency-store.js";
 
 export interface ProductionPipelineConfig {
   configPath?: string;
@@ -47,6 +48,7 @@ export interface ProductionPipelineConfig {
   veoApiKey?: string;
   videoAdapter?: VideoGenerationProvider;
   fetchFn?: typeof fetch;
+  idempotencyStore?: IdempotencyStore;
 }
 
 export interface RunPipelineInput {
@@ -89,8 +91,10 @@ export class ProductionPipeline {
   private manifestBuilder: ManifestBuilder;
   private humanQC: HumanQCManager;
   private videoAdapter: VideoGenerationProvider;
+  private idempotencyStore?: IdempotencyStore;
 
   constructor(config: ProductionPipelineConfig = {}) {
+    this.idempotencyStore = config.idempotencyStore;
     const configPath = config.configPath || path.resolve(process.cwd(), "cpe/config/providers.yaml");
     this.registry = ProviderRegistry.fromYamlFile(configPath);
     this.router = new ProductionRouter();
@@ -191,6 +195,13 @@ export class ProductionPipeline {
     const jobId = `job_${input.contentVersionId}_att${attempt}`;
     const correlationId = input.correlationId || crypto.randomUUID();
 
+    const idemKey = `${jobId}:prepare`;
+    if (this.idempotencyStore?.has(idemKey)) {
+      throw new Error(
+        `Idempotency violation: job ${idemKey} already executed. Use a new attempt number or content version for retry.`
+      );
+    }
+
     // 1. Pre-flight routing
     const routerPlan = await ProductionRouter.routePreFlight({
       requested_mode: input.modePreference || "flow_manual",
@@ -255,6 +266,11 @@ export class ProductionPipeline {
       }
     };
 
+    this.idempotencyStore?.record(idemKey, {
+      status: identity.status,
+      timestamp: new Date().toISOString()
+    });
+
     return {
       identity,
       router_plan: routerPlan,
@@ -281,6 +297,13 @@ export class ProductionPipeline {
     const attempt = input.attempt || 1;
     const jobId = `job_${input.contentVersionId}_att${attempt}`;
     const correlationId = input.correlationId || crypto.randomUUID();
+
+    const idemKey = `${jobId}:finalize`;
+    if (this.idempotencyStore?.has(idemKey)) {
+      throw new Error(
+        `Idempotency violation: job ${idemKey} already executed. Use a new attempt number or content version for retry.`
+      );
+    }
 
     // 1. Ingest and validate external MP4 from Google Flow
     const ingestedVideo = FlowVideoIngestion.ingest({
@@ -493,7 +516,7 @@ export class ProductionPipeline {
       }
     };
 
-    return {
+    const executionResult: PipelineExecutionResult = {
       identity,
       router_plan: routerPlan,
       champion_script: championScript,
@@ -508,6 +531,13 @@ export class ProductionPipeline {
       production_validation: productionValidation,
       flow_package: input.flowPackage
     };
+
+    this.idempotencyStore?.record(idemKey, {
+      status: executionResult.identity.status,
+      timestamp: new Date().toISOString()
+    });
+
+    return executionResult;
   }
 
   async run(input: RunPipelineInput): Promise<PipelineExecutionResult> {
@@ -545,6 +575,13 @@ export class ProductionPipeline {
     const attempt = input.attempt || 1;
     const jobId = `job_${input.contentVersionId}_att${attempt}`;
     const correlationId = input.correlationId || crypto.randomUUID();
+
+    const idemKey = `${jobId}:full`;
+    if (this.idempotencyStore?.has(idemKey)) {
+      throw new Error(
+        `Idempotency violation: job ${idemKey} already executed. Use a new attempt number or content version for retry.`
+      );
+    }
 
     // 1. Pre-flight routing
     const routerPlan = await ProductionRouter.routePreFlight({
@@ -742,7 +779,7 @@ export class ProductionPipeline {
       }
     };
 
-    return {
+    const executionResult: PipelineExecutionResult = {
       identity,
       router_plan: routerPlan,
       champion_script: championScript,
@@ -756,5 +793,12 @@ export class ProductionPipeline {
       human_qc_notification: qcNotification,
       production_validation: productionValidation
     };
+
+    this.idempotencyStore?.record(idemKey, {
+      status: executionResult.identity.status,
+      timestamp: new Date().toISOString()
+    });
+
+    return executionResult;
   }
 }

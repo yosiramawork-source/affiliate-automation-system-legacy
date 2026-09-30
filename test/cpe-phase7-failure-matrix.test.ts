@@ -6,6 +6,7 @@ import { ProviderRegistry } from "../cpe/src/router/provider-registry.js";
 import { AutoQCPipeline } from "../cpe/src/qc/auto-qc-pipeline.js";
 import { HumanQCManager } from "../cpe/src/qc/human-qc.js";
 import { ProductionPipeline } from "../cpe/src/pipeline/production-pipeline.js";
+import { FileIdempotencyStore } from "../cpe/src/pipeline/idempotency-store.js";
 import { LocalFsStorage } from "../cpe/src/storage/local-fs-storage.js";
 import { validateAssetManifest } from "../src/application/production/asset-manifest.js";
 import type {
@@ -273,6 +274,67 @@ describe("CPE Phase 7: Hardening & Failure Matrix Validation", () => {
       expect(result2.identity.production_job_id).toBe("job_a577923d-add9-4a82-afdf-aafc71f2008f_att2");
       expect(result2.identity.attempt).toBe(2);
       expect(result2.identity.idempotency_key).not.toBe(result1.identity.idempotency_key);
+    }, 30000);
+  });
+
+  describe("Idempotency Enforcement Store", () => {
+    const testStorePath = path.resolve(process.cwd(), "artifacts/test-idempotency-store.json");
+
+    it("records, detects and clears idempotency keys properly", () => {
+      const store = new FileIdempotencyStore(testStorePath);
+      store.clear();
+
+      expect(store.has("test_job_1:prepare")).toBe(false);
+      expect(store.get("test_job_1:prepare")).toBeNull();
+
+      store.record("test_job_1:prepare", {
+        status: "flow_package_ready",
+        timestamp: new Date().toISOString()
+      });
+
+      expect(store.has("test_job_1:prepare")).toBe(true);
+      const rec = store.get("test_job_1:prepare");
+      expect(rec).not.toBeNull();
+      expect(rec?.status).toBe("flow_package_ready");
+
+      store.clear();
+      expect(store.has("test_job_1:prepare")).toBe(false);
+    });
+
+    it("enforces idempotency violation on duplicate pipeline runs with same key", async () => {
+      const store = new FileIdempotencyStore(testStorePath);
+      store.clear();
+
+      const pipeline = new ProductionPipeline({
+        idempotencyStore: store
+      });
+
+      const input = {
+        accountId: "78ad3d9b-13fc-4125-a5ce-6f5475352652",
+        contentId: "7993e488-e672-446d-bf51-bae960f67b39",
+        contentVersionId: "test-idem-version-001",
+        productName: "ULANZI MT-44",
+        attempt: 1,
+        phase: "prepare" as const
+      };
+
+      // First run succeeds
+      const result1 = await pipeline.run(input);
+      expect(result1.identity.status).toBe("flow_package_ready");
+      expect(store.has("job_test-idem-version-001_att1:prepare")).toBe(true);
+
+      // Second identical run throws idempotency error
+      await expect(pipeline.run(input)).rejects.toThrow(/Idempotency violation/);
+
+      // Retry with incremented attempt succeeds
+      const retryResult = await pipeline.run({
+        ...input,
+        attempt: 2
+      });
+      expect(retryResult.identity.attempt).toBe(2);
+      expect(store.has("job_test-idem-version-001_att2:prepare")).toBe(true);
+
+      store.clear();
     }, 30000);
   });
 });
