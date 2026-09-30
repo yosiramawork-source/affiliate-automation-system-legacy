@@ -1,10 +1,19 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeAll } from "vitest";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { execSync } from "node:child_process";
 import { ProductionPipeline } from "../cpe/src/pipeline/production-pipeline.js";
 import { validateAssetManifest } from "../src/application/production/asset-manifest.js";
 
 describe("CPE Phase 5: End-to-End Production Pipeline", () => {
+  beforeAll(() => {
+    const silentWavPath = path.resolve(process.cwd(), "artifacts/test-silent.wav");
+    if (!fs.existsSync(silentWavPath)) {
+      fs.mkdirSync(path.dirname(silentWavPath), { recursive: true });
+      execSync("ffmpeg -y -f lavfi -i anullsrc=r=44100:cl=stereo -t 1 artifacts/test-silent.wav");
+    }
+  });
+
   it("executes vertical slice pipeline producing champion script, 9:16 video, and valid manifest under assisted_ai", async () => {
     const mockFetch = async (url: string | URL | Request, init?: RequestInit) => {
       const urlStr = String(url);

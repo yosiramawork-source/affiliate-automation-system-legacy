@@ -54,6 +54,10 @@ export interface RunPipelineInput {
   versionNumber?: number;
   productName: string;
   category?: string;
+  priceAmount?: number;
+  rating?: number;
+  salesSignal?: string;
+  sellerName?: string;
   keyBenefits?: string[];
   specs?: Record<string, unknown>;
   targetAudience?: string;
@@ -133,28 +137,16 @@ export class ProductionPipeline {
   }
 
   /**
-   * Phase 1 (Prepare): Generate strategy, champion script, voiceover, asset requirements,
-   * and assemble the FlowProductionPackage ready for human operator in Google Flow.
+   * Centralized strategy input builder reading research signals and constraints.
    */
-  async runPrepare(input: RunPipelineInput): Promise<PipelineExecutionResult> {
-    const attempt = input.attempt || 1;
-    const jobId = `job_${input.contentVersionId}_att${attempt}`;
-    const correlationId = input.correlationId || crypto.randomUUID();
-
-    // 1. Pre-flight routing
-    const routerPlan = await ProductionRouter.routePreFlight({
-      requested_mode: input.modePreference || "flow_manual",
-      provider_registry: this.registry
-    });
-
-    // 2. Script strategy and candidate generation
-    const strategyInput: StrategyInput = {
+  private buildStrategyInput(input: RunPipelineInput): StrategyInput {
+    return {
       product_name: input.productName,
-      seller_name: "Official Store",
+      seller_name: input.sellerName || "Official Store",
       platform: input.platform || "tiktok",
-      price_amount: 349000,
-      rating: 4.9,
-      sales_signal: "10k+ terjual",
+      price_amount: input.priceAmount ?? 349000,
+      rating: input.rating ?? 4.9,
+      sales_signal: input.salesSignal || "10k+ terjual",
       research_signals: {
         category: input.category || "General",
         ...(input.specs ? Object.fromEntries(Object.entries(input.specs).map(([k, v]) => [k, String(v)])) : {})
@@ -173,7 +165,25 @@ export class ProductionPipeline {
         aspect_ratio: "9:16"
       }
     };
+  }
 
+  /**
+   * Phase 1 (Prepare): Generate strategy, champion script, voiceover, asset requirements,
+   * and assemble the FlowProductionPackage ready for human operator in Google Flow.
+   */
+  async runPrepare(input: RunPipelineInput): Promise<PipelineExecutionResult> {
+    const attempt = input.attempt || 1;
+    const jobId = `job_${input.contentVersionId}_att${attempt}`;
+    const correlationId = input.correlationId || crypto.randomUUID();
+
+    // 1. Pre-flight routing
+    const routerPlan = await ProductionRouter.routePreFlight({
+      requested_mode: input.modePreference || "flow_manual",
+      provider_registry: this.registry
+    });
+
+    // 2. Script strategy and candidate generation
+    const strategyInput = this.buildStrategyInput(input);
     const strategyResult = await this.strategist.run(strategyInput);
     const championScript: ChampionScript = strategyResult.champion;
 
@@ -266,32 +276,7 @@ export class ProductionPipeline {
     let assets = input.assets || [];
 
     if (!championScript || !voiceArtifact) {
-      const strategyInput: StrategyInput = {
-        product_name: input.productName,
-        seller_name: "Official Store",
-        platform: input.platform || "tiktok",
-        price_amount: 349000,
-        rating: 4.9,
-        sales_signal: "10k+ terjual",
-        research_signals: {
-          category: input.category || "General",
-          ...(input.specs ? Object.fromEntries(Object.entries(input.specs).map(([k, v]) => [k, String(v)])) : {})
-        },
-        brief_description: `Review informasional mengenai keunggulan ${input.productName}.`,
-        audience: {
-          target: input.targetAudience || "General Buyers",
-          locale: "id-ID"
-        },
-        angle: "practical_utility",
-        intended_format: "short_video",
-        required_disclosures: ["#afiliasi"],
-        content_constraints: {
-          has_physical_product: input.hasPhysicalProduct ?? false,
-          max_duration_sec: 60,
-          aspect_ratio: "9:16"
-        }
-      };
-
+      const strategyInput = this.buildStrategyInput(input);
       const strategyResult = await this.strategist.run(strategyInput);
       championScript = strategyResult.champion;
       voiceArtifact = await this.ttsAdapter.synthesize({
@@ -381,7 +366,7 @@ export class ProductionPipeline {
       auto_qc: qcResult,
       human_qc: {
         reviewer: input.autoApproveQCForTesting ? "operator_test" : "telegram_reviewer",
-        decision: (qcDecision === "approved" ? "approved" : "approved") as any,
+        decision: (qcDecision === "rejected" ? "rejected" : qcDecision === "approved" ? "approved" : "pending_human_review") as any,
         reason_code: null,
         reviewed_at: new Date().toISOString()
       },
@@ -490,32 +475,7 @@ export class ProductionPipeline {
     });
 
     // 2. Script strategy and candidate generation
-    const strategyInput: StrategyInput = {
-      product_name: input.productName,
-      seller_name: "Official Store",
-      platform: input.platform || "tiktok",
-      price_amount: 349000,
-      rating: 4.9,
-      sales_signal: "10k+ terjual",
-      research_signals: {
-        category: input.category || "General",
-        ...(input.specs ? Object.fromEntries(Object.entries(input.specs).map(([k, v]) => [k, String(v)])) : {})
-      },
-      brief_description: `Review informasional mengenai keunggulan ${input.productName}.`,
-      audience: {
-        target: input.targetAudience || "General Buyers",
-        locale: "id-ID"
-      },
-      angle: "practical_utility",
-      intended_format: "short_video",
-      required_disclosures: ["#afiliasi"],
-      content_constraints: {
-        has_physical_product: input.hasPhysicalProduct ?? false,
-        max_duration_sec: 60,
-        aspect_ratio: "9:16"
-      }
-    };
-
+    const strategyInput = this.buildStrategyInput(input);
     const strategyResult = await this.strategist.run(strategyInput);
     const championScript: ChampionScript = strategyResult.champion;
 
@@ -645,7 +605,7 @@ export class ProductionPipeline {
       auto_qc: qcResult,
       human_qc: {
         reviewer: input.autoApproveQCForTesting ? "operator_test" : "telegram_reviewer",
-        decision: (qcDecision === "approved" ? "approved" : "approved") as any,
+        decision: (qcDecision === "rejected" ? "rejected" : qcDecision === "approved" ? "approved" : "pending_human_review") as any,
         reason_code: null,
         reviewed_at: new Date().toISOString()
       },

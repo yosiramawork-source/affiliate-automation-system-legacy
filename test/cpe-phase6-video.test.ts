@@ -1,6 +1,7 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeAll } from "vitest";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { execSync } from "node:child_process";
 import { DisabledVideoAdapter } from "../cpe/src/adapters/video/disabled-video-adapter.js";
 import { VeoVideoAdapter } from "../cpe/src/adapters/video/veo-video-adapter.js";
 import { ProviderRegistry } from "../cpe/src/router/provider-registry.js";
@@ -11,6 +12,14 @@ import type { VideoGenerationProvider } from "../cpe/src/adapters/video/video-pr
 import type { VideoArtifact, VideoGenInput, ProviderAvailability } from "../cpe/src/types.js";
 
 describe("CPE Phase 6: Video Generation Provider & AUTO_AI Mode", () => {
+  beforeAll(() => {
+    const silentWavPath = path.resolve(process.cwd(), "artifacts/test-silent.wav");
+    if (!fs.existsSync(silentWavPath)) {
+      fs.mkdirSync(path.dirname(silentWavPath), { recursive: true });
+      execSync("ffmpeg -y -f lavfi -i anullsrc=r=44100:cl=stereo -t 1 artifacts/test-silent.wav");
+    }
+  });
+
   it("DisabledVideoAdapter reports disabled state and rejects generation", async () => {
     const disabled = new DisabledVideoAdapter();
     const avail = await disabled.checkAvailability();

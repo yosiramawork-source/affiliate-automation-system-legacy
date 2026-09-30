@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
 import * as fs from "node:fs";
+import * as path from "node:path";
+import { execSync } from "node:child_process";
 import { TimelineAssembler } from "../cpe/src/renderer/timeline-assembler.js";
 import { FFmpegRenderer } from "../cpe/src/renderer/ffmpeg-renderer.js";
 import { AutoQCPipeline } from "../cpe/src/qc/auto-qc-pipeline.js";
@@ -100,6 +102,7 @@ describe("CPE Phase 3: FFmpeg Renderer & Auto QC", () => {
     expect(qcResult.checks.file_exists.passed).toBe(true);
     expect(qcResult.checks.resolution_valid.passed).toBe(true);
     expect(qcResult.checks.duration_valid.passed).toBe(true);
+    expect(qcResult.checks.audio_present.passed).toBe(true);
     expect(qcResult.checks.disclosure_present.passed).toBe(true);
   }, 20000);
 
@@ -118,4 +121,33 @@ describe("CPE Phase 3: FFmpeg Renderer & Auto QC", () => {
     expect(qcResult.passed).toBe(false);
     expect(qcResult.blocking_failures.length).toBeGreaterThanOrEqual(3);
   });
+
+  it("fails Auto QC when video file lacks an audio stream", () => {
+    const noAudioPath = path.resolve(process.cwd(), "cpe/output/test-no-audio.mp4");
+    fs.mkdirSync(path.dirname(noAudioPath), { recursive: true });
+    // Generate valid 1080x1920 video with NO audio stream
+    execSync(`ffmpeg -y -f lavfi -i color=c=blue:s=1080x1920:d=15 -an -c:v libx264 "${noAudioPath}"`, {
+      stdio: "ignore"
+    });
+
+    const autoQC = new AutoQCPipeline({ minDurationSec: 10, maxDurationSec: 30 });
+    const artifact: RenderedArtifact = {
+      local_path: noAudioPath,
+      duration_sec: 15,
+      resolution: { width: 1080, height: 1920 },
+      sha256: "a".repeat(64),
+      byte_size: fs.statSync(noAudioPath).size,
+      content_type: "video/mp4"
+    };
+
+    const qcResult = autoQC.evaluate(artifact);
+    expect(qcResult.passed).toBe(false);
+    expect(qcResult.checks.audio_present.passed).toBe(false);
+    expect(qcResult.blocking_failures).toContain("Video lacks an active audio stream");
+
+    // Cleanup
+    try {
+      fs.unlinkSync(noAudioPath);
+    } catch {}
+  }, 20000);
 });

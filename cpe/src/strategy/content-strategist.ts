@@ -84,10 +84,13 @@ export class ContentStrategist {
       (c) => c.quality_signals.no_false_claims && c.quality_signals.disclosure_compliance
     );
 
-    const candidatesToRank =
-      compliantCandidates.length > 0 ? compliantCandidates : validatedCandidates;
+    if (compliantCandidates.length === 0) {
+      throw new Error(
+        `All ${validatedCandidates.length} generated script candidates failed compliance gates (ownership/disclosure). None are eligible for champion selection.`
+      );
+    }
 
-    const champion = await this.scriptProvider.rankAndSelect(candidatesToRank);
+    const champion = await this.scriptProvider.rankAndSelect(compliantCandidates);
 
     // Ensure disclosure is firmly set in champion
     if (!champion.disclosure_text) {

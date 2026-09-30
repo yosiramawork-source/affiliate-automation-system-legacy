@@ -214,6 +214,7 @@ describe("CPE Phase 7: Hardening & Failure Matrix Validation", () => {
     it("Scenario 17 & 18: LocalFsStorage enforces byte size check and SHA256 integrity", async () => {
       const storage = new LocalFsStorage({ basePath: "./artifacts" });
       const testFile = path.resolve(process.cwd(), "artifacts/temp/test-integrity.txt");
+      fs.mkdirSync(path.dirname(testFile), { recursive: true });
       fs.writeFileSync(testFile, "INTEGRITY_CHECK_DATA_2026");
 
       const receipt = await storage.store(testFile, "test-prefix");

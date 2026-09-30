@@ -174,4 +174,46 @@ describe("CPE Phase 1: Content Strategist & Guardrails", () => {
     // The selected champion MUST be the compliant candidate
     expect(result.champion.candidate_id).toBe("cand-clean-curator");
   });
+
+  it("refuses to select champion and throws if all candidates fail compliance gates", async () => {
+    const allViolatingProvider: ScriptProvider = {
+      capability: "script",
+      providerId: "mock-violating-provider",
+      async checkAvailability() {
+        return { state: "available", quota_remaining: null, detail: "mock" };
+      },
+      async generateStrategy() {
+        return {
+          content_version_id: "ver-violating",
+          hook_angle: "curiosity",
+          pacing: "fast",
+          visual_style: "ugc",
+          target_audience: "Shoppers",
+          tone: "direct",
+          creative_rationale: "mock"
+        };
+      },
+      async generateCandidates() {
+        return [
+          {
+            candidate_id: "violator-1",
+            angle: "problem_solution",
+            script_text: "Setelah saya pakai produk ini selama sebulan, ini pengalaman saya pribadi.",
+            hook_line: "Pengalaman saya sendiri",
+            cta_text: "Beli sekarang",
+            estimated_duration_sec: 15,
+            quality_signals: { hook_strength: 80, information_density: 80, disclosure_compliance: true, no_false_claims: false }
+          }
+        ];
+      },
+      async rankAndSelect(candidates) {
+        return candidates[0] as any;
+      }
+    };
+
+    const strategist = new ContentStrategist(allViolatingProvider);
+    await expect(strategist.run(ulanziPilotInput)).rejects.toThrow(
+      /failed compliance gates/
+    );
+  });
 });
