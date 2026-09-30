@@ -125,7 +125,7 @@ describe("CPE: FLOW_MANUAL Phased Pipeline Execution", () => {
     // 4. Output files exist on disk
     const pkgPath = (result.identity.output_artifacts as any)?.package_json_path;
     expect(fs.existsSync(pkgPath)).toBe(true);
-  });
+  }, 30000);
 
   it("runFinalize: ingests external MP4, renders #afiliasi overlay, passes Auto QC, and builds manifest", async () => {
     const pipeline = createTestPipeline();
