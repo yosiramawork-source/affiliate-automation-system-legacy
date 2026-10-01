@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import * as fs from "node:fs";
+import * as path from "node:path";
 import { OpenAITTSAdapter } from "../cpe/src/adapters/voice/openai-tts-adapter.js";
 import {
   ProductAssetGatherer,
@@ -206,5 +207,51 @@ describe("CPE Phase 2: Product Asset Gatherer", () => {
     expect(assets.length).toBe(1);
     expect(assets[0].content_type).toBe("image/gif");
     expect(isValidImageBuffer(fs.readFileSync(assets[0].asset_ref))).toBe(true);
+  });
+
+  it("ingests valid binary image from local file path", async () => {
+    const tempDir = path.resolve(process.cwd(), "artifacts/temp-test-local-asset");
+    fs.mkdirSync(tempDir, { recursive: true });
+    const localImgPath = path.join(tempDir, "sample-local.jpg");
+    // Minimal valid JPEG
+    const validJpeg = Buffer.from(
+      "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=",
+      "base64"
+    );
+    fs.writeFileSync(localImgPath, validJpeg);
+
+    const gatherer = new ProductAssetGatherer();
+    const assets = await gatherer.gatherProductAssets({
+      product_name: "ULANZI MT-44",
+      image_urls: [localImgPath]
+    });
+
+    expect(assets.length).toBe(1);
+    expect(assets[0].source_reference).toBe(localImgPath);
+    expect(assets[0].content_type).toBe("image/jpeg");
+    expect(isValidImageBuffer(fs.readFileSync(assets[0].asset_ref))).toBe(true);
+
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it("filters out invalid/non-image local file path gracefully", async () => {
+    const tempDir = path.resolve(process.cwd(), "artifacts/temp-test-invalid-local");
+    fs.mkdirSync(tempDir, { recursive: true });
+    const localTxtPath = path.join(tempDir, "not-an-image.txt");
+    fs.writeFileSync(localTxtPath, "Plain text file content, not an image");
+
+    const gatherer = new ProductAssetGatherer();
+    const assets = await gatherer.gatherProductAssets({
+      product_name: "ULANZI MT-44",
+      image_urls: [localTxtPath]
+    });
+
+    // Invalid local file filtered out, falls back to calibration card
+    expect(assets.length).toBe(3);
+    for (const asset of assets) {
+      expect(asset.source_reference).toContain("placeholder://no-product-image");
+    }
+
+    fs.rmSync(tempDir, { recursive: true, force: true });
   });
 });
