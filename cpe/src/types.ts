@@ -502,6 +502,16 @@ export interface PipelineOutput {
   error?: string | null;
 }
 
+export interface FlowPackageDeliveryResult {
+  delivered: boolean;
+  reason?: string;
+  summary_message_id?: string;
+  prompt_message_id?: string;
+  audio_sent?: boolean;
+  assets_sent_count?: number;
+  error?: string;
+}
+
 export interface PipelineExecutionResult {
   identity: ProductionJobIdentity;
   router_plan: ProductionRouterPlan;
@@ -516,6 +526,7 @@ export interface PipelineExecutionResult {
   human_qc_notification?: unknown;
   production_validation?: ProductionValidation;
   flow_package?: FlowProductionPackage;
+  package_delivery?: FlowPackageDeliveryResult;
 }
 
 // Flow Production Package Types

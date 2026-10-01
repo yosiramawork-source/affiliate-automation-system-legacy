@@ -23,6 +23,16 @@ export interface FlowPackageBuildInput {
   output_dir?: string;
 }
 
+export interface SavedPackageFiles {
+  packageJsonPath: string;
+  manifestJsonPath: string;
+  instructionsPath: string;
+  promptPath: string;
+  assetsDir: string;
+  audioDir: string;
+  baseDir: string;
+}
+
 export class FlowPackageBuilder {
   /**
    * Build a complete, structured FlowProductionPackage ready for operator execution in Google Flow.

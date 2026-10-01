@@ -112,6 +112,13 @@ export async function main() {
     args["auto-approve"] === "true" ||
     inputFileData.auto_approve === true;
 
+  const notifyTelegram =
+    args["notify-telegram"] !== undefined
+      ? args["notify-telegram"] === "true"
+      : inputFileData.notify_telegram !== undefined
+        ? inputFileData.notify_telegram === true
+        : undefined;
+
   const engineBaseUrl =
     args["engine-url"] ||
     process.env.AFFILIATE_ENGINE_URL ||
@@ -163,7 +170,8 @@ export async function main() {
     phase,
     externalVideoPath,
     preparedPackagePath,
-    modePreference
+    modePreference,
+    notifyTelegram
   };
 
   try {

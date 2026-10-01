@@ -34,6 +34,7 @@ import { VeoVideoAdapter } from "../adapters/video/veo-video-adapter.js";
 import type { VideoGenerationProvider } from "../adapters/video/video-provider.js";
 import type { VideoArtifact } from "../types.js";
 import { FlowPackageBuilder } from "../flow/flow-package-builder.js";
+import { FlowPackageDelivery } from "../flow/flow-package-delivery.js";
 import { FlowVideoIngestion } from "../flow/flow-ingestion.js";
 import { IdempotencyStore, FileIdempotencyStore } from "./idempotency-store.js";
 
@@ -76,6 +77,7 @@ export interface RunPipelineInput {
   externalVideoPath?: string;
   preparedPackagePath?: string;
   requireRealVisuals?: boolean;
+  notifyTelegram?: boolean;
 }
 
 export class ProductionPipeline {
@@ -90,6 +92,7 @@ export class ProductionPipeline {
   private storage: LocalFsStorage;
   private manifestBuilder: ManifestBuilder;
   private humanQC: HumanQCManager;
+  private packageDelivery: FlowPackageDelivery;
   private videoAdapter: VideoGenerationProvider;
   private idempotencyStore?: IdempotencyStore;
 
@@ -137,6 +140,11 @@ export class ProductionPipeline {
     this.autoQC = new AutoQCPipeline();
     this.manifestBuilder = new ManifestBuilder();
     this.humanQC = new HumanQCManager({
+      botToken: config.telegramBotToken,
+      reviewerChatId: config.reviewerChatId,
+      fetchFn: config.fetchFn
+    });
+    this.packageDelivery = new FlowPackageDelivery({
       botToken: config.telegramBotToken,
       reviewerChatId: config.reviewerChatId,
       fetchFn: config.fetchFn
@@ -242,6 +250,12 @@ export class ProductionPipeline {
     // Save package and human-readable instructions to disk
     const savedFiles = FlowPackageBuilder.saveToDisk(flowPackage);
 
+    // Deliver package to Telegram operator if configured and not explicitly disabled
+    let packageDeliveryResult = undefined;
+    if (input.notifyTelegram !== false) {
+      packageDeliveryResult = await this.packageDelivery.sendPackage(flowPackage, savedFiles);
+    }
+
     const identity: ProductionJobIdentity = {
       production_job_id: jobId,
       content_version_id: input.contentVersionId,
@@ -262,7 +276,8 @@ export class ProductionPipeline {
         package_dir: savedFiles.baseDir,
         assets_dir: savedFiles.assetsDir,
         audio_dir: savedFiles.audioDir,
-        voice_audio_path: voiceArtifact.local_path
+        voice_audio_path: voiceArtifact.local_path,
+        package_delivery: packageDeliveryResult
       }
     };
 
@@ -277,7 +292,8 @@ export class ProductionPipeline {
       champion_script: championScript,
       voice_artifact: voiceArtifact,
       assets,
-      flow_package: flowPackage
+      flow_package: flowPackage,
+      package_delivery: packageDeliveryResult
     };
   }
 
