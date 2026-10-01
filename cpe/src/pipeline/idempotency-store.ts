@@ -34,7 +34,10 @@ export class FileIdempotencyStore implements IdempotencyStore {
     try {
       const data = fs.readFileSync(this.storePath, "utf-8");
       return JSON.parse(data) as Record<string, IdempotencyRecord>;
-    } catch {
+    } catch (err) {
+      console.warn(
+        `[CPE][IdempotencyStore] Failed to parse store at ${this.storePath}: ${err instanceof Error ? err.message : String(err)}`
+      );
       return {};
     }
   }
