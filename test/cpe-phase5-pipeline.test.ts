@@ -161,7 +161,7 @@ describe("CPE Phase 5: End-to-End Production Pipeline", () => {
     const result = await pipeline.run({
       accountId: "78ad3d9b-13fc-4125-a5ce-6f5475352652",
       contentId: "7993e488-e672-446d-bf51-bae960f67b39",
-      contentVersionId: "a577923d-add9-4a82-afdf-aafc71f2008f",
+      contentVersionId: "c577923d-add9-4a82-afdf-aafc71f2008f",
       productName: "ULANZI MT-44",
       autoApproveQCForTesting: true
     });
