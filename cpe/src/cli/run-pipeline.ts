@@ -92,8 +92,16 @@ export async function main() {
     packageData.product_name ||
     inputFileData.brief?.product_name ||
     inputFileData.product_name ||
-    process.env.CPE_PRODUCT_NAME ||
-    "Sample Product";
+    process.env.CPE_PRODUCT_NAME;
+
+  if (!productName) {
+    console.error(
+      JSON.stringify({
+        error: "Missing required parameter: --product-name (or via --input / --package / CPE_PRODUCT_NAME env)"
+      })
+    );
+    process.exit(1);
+  }
 
   const submitToEngine =
     args["submit"] === "true" ||
