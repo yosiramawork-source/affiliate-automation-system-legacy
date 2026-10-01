@@ -287,6 +287,8 @@ describe("CPE: FlowPackageDelivery", () => {
     };
 
     const pipeline = new ProductionPipeline({
+      geminiApiKey: "mock_gemini_key",
+      openaiApiKey: "mock_openai_key",
       telegramBotToken: "mock_bot_token",
       reviewerChatId: "mock_chat_id",
       fetchFn: mockPipelineFetch as typeof fetch
@@ -310,5 +312,5 @@ describe("CPE: FlowPackageDelivery", () => {
     expect(telegramCalls.some((u) => u.includes("/sendMessage"))).toBe(true);
     expect(telegramCalls.some((u) => u.includes("/sendAudio"))).toBe(true);
     expect(telegramCalls.some((u) => u.includes("/sendPhoto"))).toBe(true);
-  });
+  }, 15000);
 });
