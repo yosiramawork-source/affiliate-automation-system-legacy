@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as crypto from "node:crypto";
 import { execSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import type {
   ProviderAvailability,
   AssetGatherInput,
@@ -82,15 +83,31 @@ export class ProductAssetGatherer implements AssetProvider {
     for (let i = 0; i < imageUrls.length; i++) {
       const url = imageUrls[i];
       try {
-        const response = await this.fetchFn(url);
-        if (!response.ok) {
-          continue;
+        let buffer: Buffer | null = null;
+
+        if (url.startsWith("http://") || url.startsWith("https://")) {
+          const response = await this.fetchFn(url);
+          if (!response.ok) {
+            continue;
+          }
+          const arrayBuf = await response.arrayBuffer();
+          buffer = Buffer.from(arrayBuf);
+        } else {
+          // Local file path handling
+          const cleanPath = url.startsWith("file://") ? fileURLToPath(url) : url;
+          const resolvedPath = path.isAbsolute(cleanPath)
+            ? cleanPath
+            : path.resolve(process.cwd(), cleanPath);
+
+          if (!fs.existsSync(resolvedPath)) {
+            console.warn(`[CPE][AssetGatherer] Local asset file not found: ${resolvedPath}`);
+            continue;
+          }
+          buffer = fs.readFileSync(resolvedPath);
         }
-        const arrayBuf = await response.arrayBuffer();
-        const buffer = Buffer.from(arrayBuf);
 
         // Visual validation: verify binary image integrity
-        if (!isValidImageBuffer(buffer)) {
+        if (!buffer || !isValidImageBuffer(buffer)) {
           continue;
         }
 
@@ -101,7 +118,11 @@ export class ProductAssetGatherer implements AssetProvider {
           buffer[1] === 0x49 &&
           buffer[2] === 0x46 &&
           buffer[3] === 0x38;
-        const ext = isPng ? "png" : isGif ? "gif" : "jpg";
+        const isWebp =
+          buffer.length >= 12 &&
+          buffer.toString("ascii", 0, 4) === "RIFF" &&
+          buffer.toString("ascii", 8, 12) === "WEBP";
+        const ext = isPng ? "png" : isGif ? "gif" : isWebp ? "webp" : "jpg";
         const localPath = path.join(this.outputDir, `asset-${sha256.slice(0, 16)}.${ext}`);
 
         fs.writeFileSync(localPath, buffer);
@@ -114,14 +135,14 @@ export class ProductAssetGatherer implements AssetProvider {
             source_reference: url,
             rights_status: "requires_review",
             buffer,
-            content_type: isPng ? "image/png" : isGif ? "image/gif" : "image/jpeg"
+            content_type: isPng ? "image/png" : isGif ? "image/gif" : isWebp ? "image/webp" : "image/jpeg"
           })
         );
       } catch (err) {
         console.warn(
-          `[CPE][AssetGatherer] Network fetch failure for ${url}: ${err instanceof Error ? err.message : String(err)}`
+          `[CPE][AssetGatherer] Asset processing failure for ${url}: ${err instanceof Error ? err.message : String(err)}`
         );
-        // Skip individual network failure
+        // Skip individual failure
         continue;
       }
     }
@@ -145,6 +166,7 @@ export class ProductAssetGatherer implements AssetProvider {
 
   /**
    * Deterministic fallback visual asset generation creating genuine, decodable binary JPEG files.
+   * Generates standard calibration test card pattern to ensure placeholders are never mistaken for real products.
    */
   private generateFallbackAssets(productName: string): AssetEntry[] {
     const assets: AssetEntry[] = [];
@@ -157,10 +179,10 @@ export class ProductAssetGatherer implements AssetProvider {
 
       let imageBuffer: Buffer = MINIMAL_VALID_JPEG;
 
-      // Attempt to render high-resolution 1080x1080 JPEG graphic card via FFmpeg
+      // Render standard SMPTE test pattern instead of solid black, so it is unambiguously a calibration card
       try {
         execSync(
-          `ffmpeg -y -f lavfi -i color=c=0x1e1e2e:s=1080x1080:d=1 -frames:v 1 "${localPath}"`,
+          `ffmpeg -y -f lavfi -i testsrc=size=1080x1080:rate=1 -frames:v 1 "${localPath}"`,
           { stdio: ["ignore", "ignore", "ignore"], timeout: 5000 }
         );
         if (fs.existsSync(localPath)) {
@@ -179,7 +201,7 @@ export class ProductAssetGatherer implements AssetProvider {
         createAssetEntry({
           asset_ref: localPath,
           source_type: "platform_provided",
-          source_reference: `platform://product-catalog/${productName}/${label}`,
+          source_reference: `placeholder://no-product-image/${productName}/${label}`,
           rights_status: "requires_review",
           buffer: imageBuffer,
           content_type: "image/jpeg"
