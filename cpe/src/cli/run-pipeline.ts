@@ -112,6 +112,23 @@ export async function main() {
     args["auto-approve"] === "true" ||
     inputFileData.auto_approve === true;
 
+  const imageUrlsRaw =
+    args["image-urls"] ||
+    args["images"] ||
+    args["image"] ||
+    inputFileData.image_urls ||
+    inputFileData.images ||
+    inputFileData.imageUrls;
+
+  const imageUrls: string[] | undefined = imageUrlsRaw
+    ? (Array.isArray(imageUrlsRaw)
+        ? imageUrlsRaw
+        : String(imageUrlsRaw)
+            .split(",")
+            .map((s) => s.trim())
+            .filter((s) => s.length > 0))
+    : undefined;
+
   const notifyTelegram =
     args["notify-telegram"] !== undefined
       ? args["notify-telegram"] === "true"
@@ -165,6 +182,7 @@ export async function main() {
     contentId,
     contentVersionId,
     productName,
+    imageUrls,
     hasPhysicalProduct: false,
     autoApproveQCForTesting: autoApprove,
     phase,
