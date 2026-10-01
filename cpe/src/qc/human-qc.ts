@@ -37,7 +37,11 @@ export class HumanQCManager {
 
   constructor(options: HumanQCOptions = {}) {
     this.botToken = options.botToken || process.env.TELEGRAM_BOT_TOKEN || null;
-    this.reviewerChatId = options.reviewerChatId || process.env.REVIEWER_TELEGRAM_CHAT_ID || null;
+    this.reviewerChatId =
+      options.reviewerChatId ||
+      process.env.TELEGRAM_REVIEWER_CHAT_ID ||
+      process.env.REVIEWER_TELEGRAM_CHAT_ID ||
+      null;
     this.fetchFn = options.fetchFn || globalThis.fetch;
   }
 
