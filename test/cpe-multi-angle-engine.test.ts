@@ -133,4 +133,82 @@ describe("Phase 2C: Multi-Angle Creative Engine", () => {
     expect(result.ranked_candidates.some((c) => c.candidate_id === "cand-orig")).toBe(true);
     expect(result.ranked_candidates.some((c) => c.candidate_id === "cand-diff")).toBe(true);
   });
+
+  it("filters candidates according to truth.permissible_angles", () => {
+    const engine = new MultiAngleEngine({ similarityThreshold: 0.7, minUniqueOutput: 1 });
+    const scriptA = {
+      candidate_id: "cand-a",
+      hook_line: "Hook for feature deepdive angle here",
+      script_text: "Informasi detail spesifikasi produk A untuk kebutuhan harian pengguna resmi.",
+      cta_text: "Cek sekarang juga!",
+      estimated_duration_sec: 20,
+      disclosure_text: "#afiliasi",
+      quality_signals: {
+        hook_strength: 85,
+        information_density: 85,
+        disclosure_compliance: true,
+        no_false_claims: true,
+        angle_category: "feature_deepdive"
+      }
+    };
+
+    const scriptB = {
+      candidate_id: "cand-b",
+      hook_line: "Hook for problem solution angle here",
+      script_text: "Solusi praktis mengatasi permasalahan rutinitas Anda setiap harinya.",
+      cta_text: "Dapatkan di keranjang!",
+      estimated_duration_sec: 22,
+      disclosure_text: "#afiliasi",
+      quality_signals: {
+        hook_strength: 88,
+        information_density: 86,
+        disclosure_compliance: true,
+        no_false_claims: true,
+        angle_category: "problem_solution"
+      }
+    };
+
+    const scriptC = {
+      candidate_id: "cand-c",
+      hook_line: "Hook for curiosity angle here now",
+      script_text: "Rahasia unik mengapa produk ini terus dicari dan diperbincangkan banyak orang.",
+      cta_text: "Buktikan sendiri yuk!",
+      estimated_duration_sec: 21,
+      disclosure_text: "#afiliasi",
+      quality_signals: {
+        hook_strength: 82,
+        information_density: 80,
+        disclosure_compliance: true,
+        no_false_claims: true,
+        angle_category: "curiosity_hook"
+      }
+    };
+
+    // 1. Truth restricts to only "feature_deepdive"
+    const restrictedTruth = {
+      ...sampleTruth,
+      permissible_angles: ["feature_deepdive"]
+    };
+
+    const res1 = engine.processCandidates([scriptA, scriptB, scriptC], restrictedTruth, sampleInput);
+    expect(res1.ranked_candidates.some((c) => c.candidate_id === "cand-a")).toBe(true);
+    expect(res1.ranked_candidates.some((c) => c.candidate_id === "cand-b")).toBe(false);
+    expect(res1.ranked_candidates.some((c) => c.candidate_id === "cand-c")).toBe(false);
+
+    // 2. Truth with empty permissible_angles allows all compliant candidates
+    const emptyAnglesTruth = {
+      ...sampleTruth,
+      permissible_angles: []
+    };
+    const res2 = engine.processCandidates([scriptA, scriptB, scriptC], emptyAnglesTruth, sampleInput);
+    expect(res2.ranked_candidates.length).toBe(3);
+
+    // 3. Truth with non-matching permissible_angles falls back to full set
+    const nonMatchingTruth = {
+      ...sampleTruth,
+      permissible_angles: ["social_proof_curation"] // None of scriptA/B/C have this angle
+    };
+    const res3 = engine.processCandidates([scriptA, scriptB, scriptC], nonMatchingTruth, sampleInput);
+    expect(res3.ranked_candidates.length).toBe(3);
+  });
 });

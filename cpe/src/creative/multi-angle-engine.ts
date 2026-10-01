@@ -145,15 +145,28 @@ export class MultiAngleEngine {
     }
 
     // 2. Deduplication & Diversity Filtering
+    let filteredValidated = validated;
+    if (truth.permissible_angles && truth.permissible_angles.length > 0) {
+      const allowed = new Set(truth.permissible_angles.map((a) => a.toLowerCase()));
+      const matched = validated.filter((cand) => {
+        const angle = (cand.quality_signals.angle_category || "").toLowerCase();
+        return allowed.has(angle);
+      });
+      // Fall back to full set if filtering eliminates all candidates
+      if (matched.length > 0) {
+        filteredValidated = matched;
+      }
+    }
+
     const deduplicated: ScriptCandidate[] = [];
     const angleCounts = new Map<string, number>();
 
-    for (const cand of validated) {
+    for (const cand of filteredValidated) {
       const angle = (cand.quality_signals.angle_category || "general").toLowerCase();
 
       // Check per-angle diversity cap if angle is specified
       const currentCount = angleCounts.get(angle) || 0;
-      const effectiveMin = Math.min(this.minUniqueOutput, validated.length);
+      const effectiveMin = Math.min(this.minUniqueOutput, filteredValidated.length);
       if (currentCount >= this.maxPerAngle && deduplicated.length >= effectiveMin) {
         continue;
       }
