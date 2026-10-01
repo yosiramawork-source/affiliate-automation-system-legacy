@@ -133,7 +133,7 @@ export class OpenAITTSAdapter implements VoiceProvider {
       content_type: format === "wav" ? "audio/wav" : "audio/mpeg",
       source_type: "ai_generated",
       provider_id: this.providerId,
-      cost_estimate: 0.015 // Typical TTS cost estimate
+      cost_estimate: Number(((input.script_text.length / 1000) * 0.015).toFixed(4)) || 0.001
     };
   }
 
