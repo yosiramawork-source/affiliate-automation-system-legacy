@@ -78,10 +78,18 @@ export class FlowPackageDelivery {
         }
       }
 
-      // 4. Send Reference Assets (Photos)
+      // 4. Send Reference Assets (Photos) - only send real assets, never placeholders
       let assetsSentCount = 0;
       for (let i = 0; i < pkg.asset_requirements.length; i++) {
         const asset = pkg.asset_requirements[i];
+        const isPlaceholder =
+          asset.source_reference?.startsWith("placeholder://") ||
+          asset.source_reference?.includes("placeholder");
+
+        if (isPlaceholder) {
+          continue;
+        }
+
         const assetPath = path.isAbsolute(asset.local_path)
           ? asset.local_path
           : path.resolve(savedFiles.baseDir, asset.local_path);
@@ -90,7 +98,7 @@ export class FlowPackageDelivery {
           try {
             await this.sendPhoto(
               assetPath,
-              `🖼 <b>Asset ${i + 1} (${asset.asset_id})</b> [${asset.provenance.source_type}]:\n` +
+              `🖼 <b>Asset ${assetsSentCount + 1} (${asset.asset_id})</b> [${asset.provenance.source_type}]:\n` +
               `<code>${asset.source_reference || asset.local_path}</code>`
             );
             assetsSentCount++;
@@ -122,6 +130,16 @@ export class FlowPackageDelivery {
   }
 
   formatSummaryMessage(pkg: FlowProductionPackage): string {
+    const realAssets = (pkg.asset_requirements || []).filter(
+      (a) =>
+        !a.source_reference?.startsWith("placeholder://") &&
+        !a.source_reference?.includes("placeholder")
+    );
+    const assetStatusText =
+      realAssets.length > 0
+        ? `${realAssets.length} foto produk terlampir`
+        : `Tidak tersedia (Panduan visual mengikuti prompt)`;
+
     const lines = [
       `📦 <b>Google Flow Production Package Ready</b>`,
       ``,
@@ -130,13 +148,14 @@ export class FlowPackageDelivery {
       `<b>Content Version:</b> <code>${pkg.content_version_id}</code>`,
       `<b>Aspect Ratio:</b> ${pkg.aspect_ratio} (Target: ${pkg.target_resolution})`,
       `<b>Est. Duration:</b> ~${pkg.champion_script.estimated_duration_sec || 15}s`,
+      `<b>Reference Images:</b> ${assetStatusText}`,
       `<b>Candidates Evaluated:</b> ${pkg.candidates_generated ?? 15}`,
       ``,
       `📋 <b>Operator Instructions:</b>`,
       `1. Buka Google Flow: https://labs.google/flow`,
       `2. Set aspek rasio ke 9:16 portrait (~${pkg.champion_script.estimated_duration_sec || 15}s).`,
       `3. Salin prompt pada pesan berikutnya ke kolom prompt Flow.`,
-      `4. (Opsional) Masukkan gambar referensi yang disertakan.`,
+      `4. (Opsional) Masukkan gambar referensi jika tersedia.`,
       `5. Generate, download MP4, dan jalankan <code>npm run cpe:finalize</code>.`
     ];
     return lines.join("\n");

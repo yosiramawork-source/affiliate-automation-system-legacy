@@ -275,6 +275,14 @@ describe("CPE: FlowPackageDelivery", () => {
         } as unknown as Response;
       }
 
+      if (urlStr.includes("example.com/product.jpg")) {
+        return {
+          ok: true,
+          status: 200,
+          arrayBuffer: async () => new Uint8Array(Buffer.from("/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=", "base64")).buffer
+        } as unknown as Response;
+      }
+
       if (urlStr.includes("api.openai.com")) {
         return {
           ok: true,
@@ -299,6 +307,7 @@ describe("CPE: FlowPackageDelivery", () => {
       contentId: "cnt-pipe-001",
       contentVersionId: "ver-pipe-delivery-001",
       productName: "ULANZI MT-44",
+      imageUrls: ["https://example.com/product.jpg"],
       notifyTelegram: true
     });
 
@@ -313,4 +322,62 @@ describe("CPE: FlowPackageDelivery", () => {
     expect(telegramCalls.some((u) => u.includes("/sendAudio"))).toBe(true);
     expect(telegramCalls.some((u) => u.includes("/sendPhoto"))).toBe(true);
   }, 15000);
+
+  it("safely handles no-asset scenario without sending placeholder photos to Telegram", async () => {
+    const telegramCalls: Array<{ url: string; payload?: any }> = [];
+    const mockFetch = async (url: string | URL | Request, init?: RequestInit) => {
+      const urlStr = typeof url === "string" ? url : url.toString();
+      const body = init?.body;
+      const parsedJson = typeof body === "string" ? JSON.parse(body) : null;
+      telegramCalls.push({ url: urlStr, payload: parsedJson });
+
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, result: { message_id: 12345 } }),
+        text: async () => JSON.stringify({ ok: true })
+      } as unknown as Response;
+    };
+
+    const delivery = new FlowPackageDelivery({
+      botToken: "test_bot_token",
+      reviewerChatId: "test_chat_id",
+      fetchFn: mockFetch as typeof fetch
+    });
+
+    const placeholderAssets: AssetEntry[] = [
+      {
+        asset_ref: testAsset1Path,
+        source_type: "platform_provided",
+        source_reference: "placeholder://no-product-image/ULANZI MT-44/product-main",
+        rights_status: "requires_review",
+        sha256: "hash1",
+        byte_size: 2048,
+        content_type: "image/jpeg"
+      }
+    ];
+
+    const pkg = FlowPackageBuilder.build({
+      production_job_id: "job_test_no_asset",
+      content_version_id: "ver_test_no_asset",
+      product_name: "ULANZI MT-44",
+      champion_script: mockScript,
+      voice_artifact: mockAudio,
+      assets: placeholderAssets
+    });
+    const savedFiles = FlowPackageBuilder.saveToDisk(pkg, path.join(testDir, "pkg-no-asset"));
+
+    const result = await delivery.sendPackage(pkg, savedFiles);
+
+    expect(result.delivered).toBe(true);
+    expect(result.assets_sent_count).toBe(0);
+
+    // Verify photos were NOT sent
+    expect(telegramCalls.some((c) => c.url.includes("/sendPhoto"))).toBe(false);
+
+    // Verify summary indicates no reference images
+    const summaryCall = telegramCalls.find((c) => c.url.includes("/sendMessage"));
+    expect(summaryCall?.payload.text).toContain("Reference Images:");
+    expect(summaryCall?.payload.text).toContain("Tidak tersedia");
+  });
 });
