@@ -148,7 +148,7 @@ export class ProductAssetGatherer implements AssetProvider {
    */
   private generateFallbackAssets(productName: string): AssetEntry[] {
     const assets: AssetEntry[] = [];
-    const labels = ["front-view", "extendable-feature", "vlogging-stability"];
+    const labels = ["product-main", "product-detail", "product-lifestyle"];
 
     for (let idx = 0; idx < labels.length; idx++) {
       const label = labels[idx];
