@@ -175,7 +175,7 @@ describe("CPE: FlowPackageDelivery", () => {
     expect(callLog[1].url).toContain("/sendMessage");
     expect(callLog[1].payload.text).toContain("Flow Generation Prompt");
     expect(callLog[1].payload.text).toContain("<code>");
-    expect(callLog[1].payload.text).toContain(pkg.flow_generation_prompt);
+    expect(callLog[1].payload.text).toContain(pkg.flow_generation_prompt.replace(/&/g, "&amp;"));
 
     // Call 3: Voiceover Audio
     expect(callLog[2].url).toContain("/sendAudio");
@@ -302,7 +302,7 @@ describe("CPE: FlowPackageDelivery", () => {
       fetchFn: mockPipelineFetch as typeof fetch
     });
 
-    const result = await pipeline.runPrepare({
+    const prepResult = await pipeline.runPrepare({
       accountId: "acc-pipe-001",
       contentId: "cnt-pipe-001",
       contentVersionId: "ver-pipe-delivery-001",
@@ -311,15 +311,23 @@ describe("CPE: FlowPackageDelivery", () => {
       notifyTelegram: true
     });
 
-    expect(result.identity.status).toBe("flow_package_ready");
-    expect(result.package_delivery).toBeDefined();
-    expect(result.package_delivery?.delivered).toBe(true);
-    expect(result.package_delivery?.audio_sent).toBe(true);
-    expect(result.package_delivery?.assets_sent_count).toBeGreaterThanOrEqual(1);
-
-    // Verify all 4 components were sent to Telegram
+    expect(prepResult.identity.status).toBe("awaiting_angle_selection");
+    expect(prepResult.angle_picker).toBeDefined();
+    expect(prepResult.angle_picker?.delivered).toBe(true);
     expect(telegramCalls.some((u) => u.includes("/sendMessage"))).toBe(true);
-    expect(telegramCalls.some((u) => u.includes("/sendAudio"))).toBe(true);
+
+    const result = await pipeline.runAngleSelected({
+      jobId: prepResult.identity.production_job_id,
+      contentVersionId: "ver-pipe-delivery-001",
+      selectedAngleIndex: 0,
+      notifyTelegram: true
+    });
+
+    expect(result.identity.status).toBe("flow_package_ready");
+    expect(result.creative_package).toBeDefined();
+    expect(result.creative_package?.delivered).toBe(true);
+    expect(result.creative_package?.photo_count).toBeGreaterThanOrEqual(1);
+
     expect(telegramCalls.some((u) => u.includes("/sendPhoto"))).toBe(true);
   }, 15000);
 

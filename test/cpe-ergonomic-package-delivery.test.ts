@@ -29,13 +29,23 @@ describe("CPE Phase 2E: Self-Contained Package & Ergonomic Delivery", () => {
     const pipeline = new ProductionPipeline();
 
     // 1. EXECUTE PREPARE PHASE
-    const prepareResult = await pipeline.run({
+    const prepResult = await pipeline.run({
       accountId: "78ad3d9b-13fc-4125-a5ce-6f5475352652",
       contentId: "7993e488-e672-446d-bf51-bae960f67b39",
       contentVersionId: "test_phase2e",
       productName: "ULANZI MT-44",
       phase: "prepare",
       modePreference: "flow_manual"
+    });
+    expect(prepResult.identity.status).toBe("awaiting_angle_selection");
+
+    const prepareResult = await pipeline.run({
+      accountId: "78ad3d9b-13fc-4125-a5ce-6f5475352652",
+      contentId: "7993e488-e672-446d-bf51-bae960f67b39",
+      contentVersionId: "test_phase2e",
+      productName: "ULANZI MT-44",
+      phase: "select-angle",
+      selectedAngleIndex: 0
     });
 
     expect(prepareResult.identity.status).toBe("flow_package_ready");

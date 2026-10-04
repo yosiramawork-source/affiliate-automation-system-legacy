@@ -430,6 +430,7 @@ export interface ProductionJobIdentity {
     | "scripting"
     | "asset_gathering"
     | "generating"
+    | "awaiting_angle_selection"
     | "flow_package_ready"
     | "awaiting_external_video"
     | "ingesting"
@@ -531,11 +532,36 @@ export interface CreativePackageResult {
   error?: string;
 }
 
+export interface PrepareJobState {
+  job_id: string;
+  content_version_id: string;
+  product_name: string;
+  account_id: string;
+  content_id: string;
+  attempt: number;
+  correlation_id: string;
+  status: "awaiting_angle_selection" | "flow_package_ready";
+  strategy: ContentStrategy;
+  ranked_candidates: ScriptCandidate[];
+  product_truth: ProductTruth;
+  assets: AssetEntry[];
+  image_urls?: string[];
+  package_dir: string;
+  angle_picker_message_id?: string;
+  created_at: string;
+  selected_angle_index?: number;
+  selected_candidate_id?: string;
+  champion_script?: ChampionScript;
+  voice_audio_path?: string;
+  creative_package_message_id?: string;
+  selected_at?: string;
+}
+
 export interface PipelineExecutionResult {
   identity: ProductionJobIdentity;
   router_plan: ProductionRouterPlan;
-  champion_script: ChampionScript;
-  voice_artifact: AudioArtifact;
+  champion_script?: ChampionScript;
+  voice_artifact?: AudioArtifact;
   assets: AssetEntry[];
   timeline?: TimelineSpec;
   rendered_video?: RenderedArtifact;

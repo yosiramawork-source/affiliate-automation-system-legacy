@@ -92,10 +92,10 @@ describe("CPE: FLOW_MANUAL Phased Pipeline Execution", () => {
     });
   }
 
-  it("runPrepare: generates FlowProductionPackage and sets status to flow_package_ready", async () => {
+  it("runPrepare & runAngleSelected: generates FlowProductionPackage and sets status to flow_package_ready", async () => {
     const pipeline = createTestPipeline();
 
-    const result = await pipeline.runPrepare({
+    const prepResult = await pipeline.runPrepare({
       accountId: "acc_test_001",
       contentId: "cnt_test_001",
       contentVersionId: "ver_test_001",
@@ -105,12 +105,19 @@ describe("CPE: FLOW_MANUAL Phased Pipeline Execution", () => {
       hasPhysicalProduct: false
     });
 
-    // 1. Identity & Lifecycle
-    expect(result.identity.status).toBe("flow_package_ready");
-    expect(result.identity.idempotency_key).toContain("flow_prepare");
-    expect(result.router_plan.resolved_mode).toBe("flow_manual");
+    // 1. Prepare stage: awaiting angle selection
+    expect(prepResult.identity.status).toBe("awaiting_angle_selection");
+    expect(prepResult.identity.idempotency_key).toContain("flow_prepare");
+    expect(prepResult.router_plan.resolved_mode).toBe("flow_manual");
 
-    // 2. Package artifacts
+    // 2. Select angle stage: produces full FlowProductionPackage
+    const result = await pipeline.runAngleSelected({
+      jobId: prepResult.identity.production_job_id,
+      contentVersionId: "ver_test_001",
+      selectedAngleIndex: 0
+    });
+
+    expect(result.identity.status).toBe("flow_package_ready");
     expect(result.flow_package).toBeDefined();
     expect(result.flow_package?.product_name).toBe("ULANZI MT-44");
     expect(result.flow_package?.aspect_ratio).toBe("9:16");
@@ -119,8 +126,8 @@ describe("CPE: FLOW_MANUAL Phased Pipeline Execution", () => {
     expect(result.flow_package?.disclosure.required).toBe(true);
 
     // 3. Audio artifact
-    expect(result.voice_artifact.local_path).toBeDefined();
-    expect(fs.existsSync(result.voice_artifact.local_path)).toBe(true);
+    expect(result.voice_artifact?.local_path).toBeDefined();
+    expect(fs.existsSync(result.voice_artifact!.local_path)).toBe(true);
 
     // 4. Output files exist on disk
     const pkgPath = (result.identity.output_artifacts as any)?.package_json_path;

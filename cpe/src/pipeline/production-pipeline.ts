@@ -15,7 +15,10 @@ import type {
   ArtifactManifest,
   ProductionValidation,
   PipelineExecutionResult,
-  FlowProductionPackage
+  FlowProductionPackage,
+  AnglePickerResult,
+  CreativePackageResult,
+  PrepareJobState
 } from "../types.js";
 import { ProductionRouter } from "../router/production-router.js";
 import { ProviderRegistry } from "../router/provider-registry.js";
@@ -35,6 +38,8 @@ import type { VideoGenerationProvider } from "../adapters/video/video-provider.j
 import type { VideoArtifact } from "../types.js";
 import { FlowPackageBuilder } from "../flow/flow-package-builder.js";
 import { FlowPackageDelivery } from "../flow/flow-package-delivery.js";
+import { CreativeSelectionDelivery } from "../flow/creative-selection-delivery.js";
+import { FullPromptBuilder } from "../flow/full-prompt-builder.js";
 import { FlowVideoIngestion } from "../flow/flow-ingestion.js";
 import { IdempotencyStore, FileIdempotencyStore } from "./idempotency-store.js";
 
@@ -73,11 +78,13 @@ export interface RunPipelineInput {
   attempt?: number;
   correlationId?: string;
   autoApproveQCForTesting?: boolean;
-  phase?: "prepare" | "finalize" | "full";
+  phase?: "prepare" | "select-angle" | "finalize" | "full";
   externalVideoPath?: string;
   preparedPackagePath?: string;
   requireRealVisuals?: boolean;
   notifyTelegram?: boolean;
+  jobId?: string;
+  selectedAngleIndex?: number;
 }
 
 export class ProductionPipeline {
@@ -93,6 +100,7 @@ export class ProductionPipeline {
   private manifestBuilder: ManifestBuilder;
   private humanQC: HumanQCManager;
   private packageDelivery: FlowPackageDelivery;
+  private creativeDelivery: CreativeSelectionDelivery;
   private videoAdapter: VideoGenerationProvider;
   private idempotencyStore?: IdempotencyStore;
 
@@ -149,6 +157,11 @@ export class ProductionPipeline {
       reviewerChatId: config.reviewerChatId,
       fetchFn: config.fetchFn
     });
+    this.creativeDelivery = new CreativeSelectionDelivery({
+      botToken: config.telegramBotToken,
+      reviewerChatId: config.reviewerChatId,
+      fetchFn: config.fetchFn
+    });
   }
 
   /**
@@ -195,12 +208,13 @@ export class ProductionPipeline {
   }
 
   /**
-   * Phase 1 (Prepare): Generate strategy, champion script, voiceover, asset requirements,
-   * and assemble the FlowProductionPackage ready for human operator in Google Flow.
+   * Phase 1 (Prepare): Generate strategy, rank unique creative angles,
+   * gather reference visual assets, save prepare state to disk, and deliver
+   * single Angle Picker message with inline buttons to Telegram operator.
    */
   async runPrepare(input: RunPipelineInput): Promise<PipelineExecutionResult> {
     const attempt = input.attempt || 1;
-    const jobId = `job_${input.contentVersionId}_att${attempt}`;
+    const jobId = input.jobId || `job_${input.contentVersionId}_att${attempt}`;
     const correlationId = input.correlationId || crypto.randomUUID();
 
     const idemKey = `${jobId}:prepare`;
@@ -219,42 +233,58 @@ export class ProductionPipeline {
     // 2. Script strategy and candidate generation
     const strategyInput = this.buildStrategyInput(input);
     const strategyResult = await this.strategist.run(strategyInput);
-    const championScript: ChampionScript = strategyResult.champion;
 
-    // 3. Voice synthesis
-    const voiceArtifact: AudioArtifact = await this.ttsAdapter.synthesize({
-      script_text: championScript.script_text,
-      voice_config: { voice_id: "coral", speed: 1.0 },
-      output_format: "mp3"
-    });
-
-    // 4. Asset gathering with provenance
+    // 3. Asset gathering with provenance
     const assets: AssetEntry[] = await this.assetGatherer.gatherProductAssets({
       product_name: input.productName,
       image_urls: input.imageUrls || [],
       require_real_visuals: input.requireRealVisuals
     });
 
-    // 5. Build FlowProductionPackage
-    const flowPackage = FlowPackageBuilder.build({
-      production_job_id: jobId,
+    // 4. Save prepare state to disk
+    const packageDir = path.resolve(process.cwd(), "cpe/output/flow-packages", jobId);
+    fs.mkdirSync(packageDir, { recursive: true });
+    const prepareStatePath = path.join(packageDir, "prepare-state.json");
+
+    const prepareState: PrepareJobState = {
+      job_id: jobId,
       content_version_id: input.contentVersionId,
       product_name: input.productName,
-      champion_script: championScript,
-      voice_artifact: voiceArtifact,
+      account_id: input.accountId,
+      content_id: input.contentId,
+      attempt,
+      correlation_id: correlationId,
+      status: "awaiting_angle_selection",
+      strategy: strategyResult.strategy,
+      ranked_candidates: strategyResult.candidates,
+      product_truth: strategyInput.product_truth || new ProductTruthAssembler().assemble({
+        productName: input.productName,
+        category: input.category,
+        priceAmount: input.priceAmount ?? null,
+        rating: input.rating ?? null,
+        salesSignal: input.salesSignal || null,
+        sellerName: input.sellerName || "Official Store"
+      }),
       assets,
-      content_strategy: strategyResult.strategy,
-      candidates_count: strategyResult.candidates.length
-    });
+      image_urls: input.imageUrls,
+      package_dir: packageDir,
+      created_at: new Date().toISOString()
+    };
 
-    // Save package and human-readable instructions to disk
-    const savedFiles = FlowPackageBuilder.saveToDisk(flowPackage);
-
-    // Deliver package to Telegram operator if configured and not explicitly disabled
-    let packageDeliveryResult = undefined;
+    // 5. Deliver single Angle Picker message with inline buttons to Telegram operator
+    let anglePickerResult: AnglePickerResult | undefined = undefined;
     if (input.notifyTelegram !== false) {
-      packageDeliveryResult = await this.packageDelivery.sendPackage(flowPackage, savedFiles);
+      anglePickerResult = await this.creativeDelivery.sendAnglePicker({
+        jobId,
+        productName: input.productName,
+        candidates: strategyResult.candidates
+      });
+      if (anglePickerResult?.message_id) {
+        prepareState.angle_picker_message_id = anglePickerResult.message_id;
+      }
     }
+
+    fs.writeFileSync(prepareStatePath, JSON.stringify(prepareState, null, 2), "utf-8");
 
     const identity: ProductionJobIdentity = {
       production_job_id: jobId,
@@ -262,22 +292,15 @@ export class ProductionPipeline {
       attempt,
       idempotency_key: `${jobId}:flow_prepare`,
       correlation_id: correlationId,
-      status: "flow_package_ready",
+      status: "awaiting_angle_selection",
       input_artifacts: {
         product_name: input.productName,
         attempt
       },
       output_artifacts: {
-        flow_package_id: flowPackage.package_id,
-        package_json_path: savedFiles.packageJsonPath,
-        manifest_json_path: savedFiles.manifestJsonPath,
-        instructions_path: savedFiles.instructionsPath,
-        prompt_path: savedFiles.promptPath,
-        package_dir: savedFiles.baseDir,
-        assets_dir: savedFiles.assetsDir,
-        audio_dir: savedFiles.audioDir,
-        voice_audio_path: voiceArtifact.local_path,
-        package_delivery: packageDeliveryResult
+        prepare_state_path: prepareStatePath,
+        package_dir: packageDir,
+        angle_picker: anglePickerResult
       }
     };
 
@@ -289,11 +312,239 @@ export class ProductionPipeline {
     return {
       identity,
       router_plan: routerPlan,
+      assets,
+      angle_picker: anglePickerResult
+    };
+  }
+
+  /**
+   * Phase 1b (Angle Selected): Triggered after operator chooses a creative angle.
+   * Loads prepare state, promotes candidate to champion, synthesizes voiceover,
+   * generates full Google Flow prompt, builds and saves FlowProductionPackage to disk,
+   * and delivers real photos + full prompt to Telegram.
+   */
+  async runAngleSelected(input: {
+    jobId?: string;
+    contentVersionId?: string;
+    attempt?: number;
+    selectedAngleIndex: number;
+    notifyTelegram?: boolean;
+    preparedPackagePath?: string;
+    correlationId?: string;
+  }): Promise<PipelineExecutionResult> {
+    const attempt = input.attempt || 1;
+    const jobId = input.jobId || (input.contentVersionId ? `job_${input.contentVersionId}_att${attempt}` : "");
+    if (!jobId) {
+      throw new Error("Cannot run angle selection without jobId or contentVersionId");
+    }
+
+    const packageDir = input.preparedPackagePath
+      ? (fs.statSync(input.preparedPackagePath).isDirectory()
+          ? input.preparedPackagePath
+          : path.dirname(input.preparedPackagePath))
+      : path.resolve(process.cwd(), "cpe/output/flow-packages", jobId);
+
+    const prepareStatePath = path.join(packageDir, "prepare-state.json");
+    if (!fs.existsSync(prepareStatePath)) {
+      throw new Error(
+        `Cannot select angle: prepare-state.json not found in ${packageDir}. Run prepare phase first.`
+      );
+    }
+
+    let prepareState: PrepareJobState;
+    try {
+      prepareState = JSON.parse(fs.readFileSync(prepareStatePath, "utf-8"));
+    } catch (err) {
+      throw new Error(
+        `Failed to parse prepare state at ${prepareStatePath}: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+
+    const idemKey = `${jobId}:angle_select`;
+    if (this.idempotencyStore?.has(idemKey)) {
+      if (
+        prepareState.status === "flow_package_ready" &&
+        prepareState.selected_angle_index === input.selectedAngleIndex
+      ) {
+        // Idempotent replay: reload package and return
+        const pkgFile = path.join(packageDir, "flow-production-package.json");
+        let cachedPkg: FlowProductionPackage | undefined = undefined;
+        if (fs.existsSync(pkgFile)) {
+          cachedPkg = JSON.parse(fs.readFileSync(pkgFile, "utf-8"));
+        }
+        return {
+          identity: {
+            production_job_id: jobId,
+            content_version_id: prepareState.content_version_id,
+            attempt: prepareState.attempt,
+            idempotency_key: `${jobId}:angle_select`,
+            correlation_id: input.correlationId || prepareState.correlation_id,
+            status: "flow_package_ready",
+            input_artifacts: {
+              product_name: prepareState.product_name,
+              selected_angle_index: input.selectedAngleIndex
+            },
+            output_artifacts: {
+              package_dir: packageDir,
+              flow_package_id: cachedPkg?.package_id
+            }
+          },
+          router_plan: {
+            resolved_mode: "flow_manual",
+            downgraded: false,
+            downgrade_reason: null,
+            provider_assignments: {
+              script: "gemini",
+              voice: "openai-tts",
+              video: null,
+              image: null,
+              renderer: "ffmpeg-local",
+              storage: "local-fs"
+            }
+          },
+          champion_script: prepareState.champion_script,
+          assets: prepareState.assets,
+          flow_package: cachedPkg
+        };
+      } else {
+        throw new Error(
+          `Idempotency violation: angle already selected for job ${jobId} (angle index ${prepareState.selected_angle_index}). Start a new attempt to select a different angle.`
+        );
+      }
+    }
+
+    const candidates = prepareState.ranked_candidates || [];
+    if (candidates.length === 0) {
+      throw new Error(`Prepare state for ${jobId} has no candidates available`);
+    }
+
+    if (input.selectedAngleIndex < 0 || input.selectedAngleIndex >= candidates.length) {
+      throw new Error(
+        `Invalid angle index ${input.selectedAngleIndex}. Available range: 0 to ${candidates.length - 1}`
+      );
+    }
+
+    const selectedCandidate = candidates[input.selectedAngleIndex];
+
+    // 1. Promote chosen candidate to ChampionScript
+    const championScript: ChampionScript = {
+      candidate_id: selectedCandidate.candidate_id,
+      script_text: selectedCandidate.script_text,
+      hook_line: selectedCandidate.hook_line,
+      cta_text: selectedCandidate.cta_text,
+      estimated_duration_sec: selectedCandidate.estimated_duration_sec,
+      disclosure_text: selectedCandidate.disclosure_text || "#afiliasi",
+      selection_rationale: `Selected by operator via creative angle selection (Angle index ${input.selectedAngleIndex}: ${selectedCandidate.quality_signals.angle_category || "custom"}).`
+    };
+
+    // 2. Synthesize voiceover audio (deferred until angle selection)
+    const voiceArtifact: AudioArtifact = await this.ttsAdapter.synthesize({
+      script_text: championScript.script_text,
+      voice_config: { voice_id: "coral", speed: 1.0 },
+      output_format: "mp3"
+    });
+
+    // 3. Craft full prompt and scene plan via FullPromptBuilder
+    const fullPrompt = FullPromptBuilder.buildFullPrompt({
+      candidate: selectedCandidate,
+      product_name: prepareState.product_name,
+      assets: prepareState.assets,
+      product_truth: prepareState.product_truth
+    });
+
+    const scenePlan = FullPromptBuilder.buildScenePlan({
+      candidate: selectedCandidate,
+      product_name: prepareState.product_name,
+      assets: prepareState.assets,
+      product_truth: prepareState.product_truth
+    });
+
+    // 4. Build and save FlowProductionPackage to disk
+    const flowPackage = FlowPackageBuilder.build({
+      production_job_id: jobId,
+      content_version_id: prepareState.content_version_id,
+      product_name: prepareState.product_name,
       champion_script: championScript,
       voice_artifact: voiceArtifact,
-      assets,
+      assets: prepareState.assets,
+      content_strategy: prepareState.strategy,
+      candidates_count: candidates.length,
+      product_truth: prepareState.product_truth,
+      custom_prompt: fullPrompt,
+      custom_scene_plan: scenePlan
+    });
+
+    const savedFiles = FlowPackageBuilder.saveToDisk(flowPackage, packageDir);
+
+    // 5. Send real photos + full prompt to Telegram (Tahap 2)
+    let creativePackageResult: CreativePackageResult | undefined = undefined;
+    if (input.notifyTelegram !== false) {
+      creativePackageResult = await this.creativeDelivery.sendCreativePackage({
+        jobId,
+        productName: prepareState.product_name,
+        selectedCandidate,
+        fullPrompt,
+        assets: prepareState.assets,
+        savedAssetsDir: savedFiles.assetsDir
+      });
+    }
+
+    // 6. Update prepare state file on disk
+    prepareState.status = "flow_package_ready";
+    prepareState.selected_angle_index = input.selectedAngleIndex;
+    prepareState.selected_candidate_id = selectedCandidate.candidate_id;
+    prepareState.champion_script = championScript;
+    prepareState.voice_audio_path = voiceArtifact.local_path;
+    if (creativePackageResult?.prompt_message_id) {
+      prepareState.creative_package_message_id = creativePackageResult.prompt_message_id;
+    }
+    prepareState.selected_at = new Date().toISOString();
+    fs.writeFileSync(prepareStatePath, JSON.stringify(prepareState, null, 2), "utf-8");
+
+    const identity: ProductionJobIdentity = {
+      production_job_id: jobId,
+      content_version_id: prepareState.content_version_id,
+      attempt: prepareState.attempt,
+      idempotency_key: `${jobId}:angle_select`,
+      correlation_id: input.correlationId || prepareState.correlation_id,
+      status: "flow_package_ready",
+      input_artifacts: {
+        product_name: prepareState.product_name,
+        selected_angle_index: input.selectedAngleIndex,
+        selected_candidate_id: selectedCandidate.candidate_id
+      },
+      output_artifacts: {
+        flow_package_id: flowPackage.package_id,
+        package_json_path: savedFiles.packageJsonPath,
+        manifest_json_path: savedFiles.manifestJsonPath,
+        instructions_path: savedFiles.instructionsPath,
+        prompt_path: savedFiles.promptPath,
+        package_dir: savedFiles.baseDir,
+        assets_dir: savedFiles.assetsDir,
+        audio_dir: savedFiles.audioDir,
+        voice_audio_path: voiceArtifact.local_path,
+        creative_package: creativePackageResult
+      }
+    };
+
+    this.idempotencyStore?.record(idemKey, {
+      status: identity.status,
+      timestamp: new Date().toISOString()
+    });
+
+    const routerPlan = await ProductionRouter.routePreFlight({
+      requested_mode: "flow_manual",
+      provider_registry: this.registry
+    });
+
+    return {
+      identity,
+      router_plan: routerPlan,
+      champion_script: championScript,
+      voice_artifact: voiceArtifact,
+      assets: prepareState.assets,
       flow_package: flowPackage,
-      package_delivery: packageDeliveryResult
+      creative_package: creativePackageResult
     };
   }
 
@@ -562,6 +813,21 @@ export class ProductionPipeline {
       return this.runPrepare(input);
     }
 
+    if (input.phase === "select-angle") {
+      if (input.selectedAngleIndex === undefined) {
+        throw new Error("selectedAngleIndex is required when phase is 'select-angle'");
+      }
+      return this.runAngleSelected({
+        jobId: input.jobId,
+        contentVersionId: input.contentVersionId,
+        attempt: input.attempt,
+        selectedAngleIndex: input.selectedAngleIndex,
+        notifyTelegram: input.notifyTelegram,
+        preparedPackagePath: input.preparedPackagePath,
+        correlationId: input.correlationId
+      });
+    }
+
     if (input.phase === "finalize") {
       if (!input.externalVideoPath) {
         throw new Error("externalVideoPath is required when phase is 'finalize'");
@@ -574,13 +840,21 @@ export class ProductionPipeline {
       if (input.externalVideoPath) {
         // Full FLOW_MANUAL execution: Prepare package -> Ingest external MP4 -> Finalize render/QC
         const prepareResult = await this.runPrepare(input);
+        const angleResult = await this.runAngleSelected({
+          jobId: prepareResult.identity.production_job_id,
+          contentVersionId: input.contentVersionId,
+          attempt: input.attempt,
+          selectedAngleIndex: input.selectedAngleIndex ?? 0,
+          notifyTelegram: input.notifyTelegram,
+          correlationId: input.correlationId
+        });
         return this.runFinalize({
           ...input,
           externalVideoPath: input.externalVideoPath,
-          championScript: prepareResult.champion_script,
-          voiceArtifact: prepareResult.voice_artifact,
-          assets: prepareResult.assets,
-          flowPackage: prepareResult.flow_package
+          championScript: angleResult.champion_script,
+          voiceArtifact: angleResult.voice_artifact,
+          assets: angleResult.assets,
+          flowPackage: angleResult.flow_package
         });
       } else {
         // No external video provided yet -> run prepare and export package

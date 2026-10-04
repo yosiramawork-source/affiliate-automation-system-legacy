@@ -322,7 +322,7 @@ export class FullPromptBuilder {
       },
       {
         shot_index: 4,
-        segment_title: "Call to Action",
+        segment_title: "Call to Action (CTA)",
         duration_sec: ctaDur,
         visual_prompt: `${profile.ctaVisual} Final hero packshot of ${product_name}.`,
         camera_movement: profile.ctaCamera,

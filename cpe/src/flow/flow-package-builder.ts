@@ -8,8 +8,10 @@ import type {
   ContentStrategy,
   FlowProductionPackage,
   FlowShotItem,
-  FlowAssetRequirement
+  FlowAssetRequirement,
+  ProductTruth
 } from "../types.js";
+import { FullPromptBuilder } from "./full-prompt-builder.js";
 
 export interface FlowPackageBuildInput {
   production_job_id: string;
@@ -21,6 +23,9 @@ export interface FlowPackageBuildInput {
   content_strategy?: ContentStrategy;
   candidates_count?: number;
   output_dir?: string;
+  product_truth?: ProductTruth;
+  custom_prompt?: string;
+  custom_scene_plan?: FlowShotItem[];
 }
 
 export interface SavedPackageFiles {
@@ -49,55 +54,29 @@ export class FlowPackageBuilder {
     } = input;
 
     // 1. Craft generative video prompt for Google Flow
-    const flowGenerationPrompt = [
-      `Vertical 9:16 portrait video, cinematic commercial showcase for ${product_name}.`,
-      `Hook: "${champion_script.hook_line}".`,
-      `Style: Photorealistic textures, high clarity, dynamic studio lighting, crisp product details, modern lifestyle aesthetic.`,
-      `Action: Close-up beauty shots of ${product_name}, smooth motion tracking product features in active use, clean background depth of field.`,
-      `Camera: Fluid camera panning and subtle dolly-in, stable 30fps motion without warping or artifacts.`
-    ].join(" ");
+    const promptInput = {
+      candidate: {
+        candidate_id: champion_script.candidate_id,
+        script_text: champion_script.script_text,
+        hook_line: champion_script.hook_line,
+        cta_text: champion_script.cta_text,
+        estimated_duration_sec: champion_script.estimated_duration_sec,
+        disclosure_text: champion_script.disclosure_text,
+        quality_signals: {
+          hook_strength: 90,
+          information_density: 85,
+          disclosure_compliance: true,
+          no_false_claims: true,
+          angle_category: (champion_script as any).angle_category
+        }
+      },
+      product_name,
+      assets,
+      product_truth: input.product_truth
+    };
 
-    // 2. Break down into 4 scene shots matching short-form video pacing
-    const totalDuration = champion_script.estimated_duration_sec || 15;
-    const shot1Duration = Math.round(totalDuration * 0.2) || 3;
-    const shot2Duration = Math.round(totalDuration * 0.25) || 4;
-    const shot3Duration = Math.round(totalDuration * 0.35) || 5;
-    const shot4Duration = Math.max(2, totalDuration - shot1Duration - shot2Duration - shot3Duration);
-
-    const scenePlan: FlowShotItem[] = [
-      {
-        shot_index: 1,
-        segment_title: "Hook",
-        duration_sec: shot1Duration,
-        visual_prompt: `Dynamic high-energy opening hook showcasing ${product_name} solving a core problem. Vibrant visual punch.`,
-        camera_movement: "Fast push-in to product highlight",
-        narration_text: champion_script.hook_line
-      },
-      {
-        shot_index: 2,
-        segment_title: "Context & Problem",
-        duration_sec: shot2Duration,
-        visual_prompt: `Relatable problem scenario transitioning into introduction of ${product_name}. Realistic lighting.`,
-        camera_movement: "Slow orbit around product or context subject",
-        narration_text: champion_script.script_text.slice(0, Math.floor(champion_script.script_text.length / 2))
-      },
-      {
-        shot_index: 3,
-        segment_title: "Solution & Demo",
-        duration_sec: shot3Duration,
-        visual_prompt: `Feature demonstration and crisp macro close-up of ${product_name} in practical action. High clarity.`,
-        camera_movement: "Macro slide with shallow depth of field",
-        narration_text: champion_script.script_text.slice(Math.floor(champion_script.script_text.length / 2))
-      },
-      {
-        shot_index: 4,
-        segment_title: "Call to Action (CTA)",
-        duration_sec: shot4Duration,
-        visual_prompt: `Hero product packshot with clean backdrop, gesturing towards purchase action.`,
-        camera_movement: "Slow pull-back to full hero shot",
-        narration_text: champion_script.cta_text
-      }
-    ];
+    const flowGenerationPrompt = input.custom_prompt || FullPromptBuilder.buildFullPrompt(promptInput);
+    const scenePlan = input.custom_scene_plan || FullPromptBuilder.buildScenePlan(promptInput);
 
     // 3. Map asset requirements
     const assetRequirements: FlowAssetRequirement[] = assets.map((asset, idx) => ({

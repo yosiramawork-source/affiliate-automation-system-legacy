@@ -120,7 +120,7 @@ describe("FullPromptBuilder", () => {
     expect(scenePlan[0].narration_text).toBe(sampleCandidate.hook_line);
     expect(scenePlan[1].segment_title).toBe("Development & Context");
     expect(scenePlan[2].segment_title).toBe("Demonstration & Action");
-    expect(scenePlan[3].segment_title).toBe("Call to Action");
+    expect(scenePlan[3].segment_title).toBe("Call to Action (CTA)");
     expect(scenePlan[3].narration_text).toBe(sampleCandidate.cta_text);
 
     const totalPlanDur = scenePlan.reduce((acc, shot) => acc + shot.duration_sec, 0);

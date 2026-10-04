@@ -320,7 +320,7 @@ describe("CPE Phase 7: Hardening & Failure Matrix Validation", () => {
 
       // First run succeeds
       const result1 = await pipeline.run(input);
-      expect(result1.identity.status).toBe("flow_package_ready");
+      expect(result1.identity.status).toBe("awaiting_angle_selection");
       expect(store.has("job_test-idem-version-001_att1:prepare")).toBe(true);
 
       // Second identical run throws idempotency error
