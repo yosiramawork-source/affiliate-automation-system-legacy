@@ -512,6 +512,25 @@ export interface FlowPackageDeliveryResult {
   error?: string;
 }
 
+export interface AnglePickerResult {
+  delivered: boolean;
+  message_id?: string;
+  job_id: string;
+  angles_presented: number;
+  reason?: string;
+  error?: string;
+}
+
+export interface CreativePackageResult {
+  delivered: boolean;
+  photo_count: number;
+  prompt_message_id?: string;
+  selected_angle: string;
+  selected_candidate_id: string;
+  reason?: string;
+  error?: string;
+}
+
 export interface PipelineExecutionResult {
   identity: ProductionJobIdentity;
   router_plan: ProductionRouterPlan;
@@ -527,6 +546,8 @@ export interface PipelineExecutionResult {
   production_validation?: ProductionValidation;
   flow_package?: FlowProductionPackage;
   package_delivery?: FlowPackageDeliveryResult;
+  angle_picker?: AnglePickerResult;
+  creative_package?: CreativePackageResult;
 }
 
 // Flow Production Package Types
