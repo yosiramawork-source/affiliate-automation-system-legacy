@@ -42,22 +42,45 @@ export async function main() {
     }
   }
 
-  // Ergonomic package inspection: auto-detect package metadata if --package is supplied
+  // Ergonomic package inspection: auto-detect package metadata if --package or --job-id is supplied
   let packageData: Record<string, any> = {};
   const packageArg = args["package"] || args["pkg"] || inputFileData.package;
+  const jobIdArg = args["job-id"] || args["job"] || inputFileData.job_id;
   let preparedPackagePath: string | undefined = undefined;
 
-  if (packageArg && fs.existsSync(packageArg)) {
-    const pkgDir = fs.statSync(packageArg).isDirectory()
-      ? packageArg
-      : path.dirname(packageArg);
+  let pkgDirCandidate = packageArg;
+  if (!pkgDirCandidate && jobIdArg) {
+    const defaultJobDir = path.resolve(process.cwd(), "cpe/output/flow-packages", jobIdArg);
+    if (fs.existsSync(defaultJobDir)) {
+      pkgDirCandidate = defaultJobDir;
+    }
+  }
+
+  if (pkgDirCandidate && fs.existsSync(pkgDirCandidate)) {
+    const pkgDir = fs.statSync(pkgDirCandidate).isDirectory()
+      ? pkgDirCandidate
+      : path.dirname(pkgDirCandidate);
     preparedPackagePath = pkgDir;
+
+    // Check prepare-state.json
+    const prepFile = path.join(pkgDir, "prepare-state.json");
+    if (fs.existsSync(prepFile)) {
+      try {
+        const prepData = JSON.parse(fs.readFileSync(prepFile, "utf-8"));
+        Object.assign(packageData, prepData);
+      } catch (e) {
+        console.error(`Failed to parse prepare state file: ${prepFile}`);
+      }
+    }
+
+    // Check flow-production-package.json or manifest.json
     const pkgFile = fs.existsSync(path.join(pkgDir, "flow-production-package.json"))
       ? path.join(pkgDir, "flow-production-package.json")
       : path.join(pkgDir, "manifest.json");
     if (fs.existsSync(pkgFile)) {
       try {
-        packageData = JSON.parse(fs.readFileSync(pkgFile, "utf-8"));
+        const fullPkgData = JSON.parse(fs.readFileSync(pkgFile, "utf-8"));
+        Object.assign(packageData, fullPkgData);
       } catch (e) {
         console.error(`Failed to parse package file: ${pkgFile}`);
       }
@@ -152,17 +175,32 @@ export async function main() {
     inputFileData.video_path ||
     inputFileData.external_video_path;
 
+  const selectedAngleRaw =
+    args["angle"] !== undefined
+      ? args["angle"]
+      : (args["selected-angle"] !== undefined
+          ? args["selected-angle"]
+          : (args["angle-index"] !== undefined
+              ? args["angle-index"]
+              : (inputFileData.angle !== undefined ? inputFileData.angle : inputFileData.selectedAngleIndex)));
+
+  const selectedAngleIndex =
+    selectedAngleRaw !== undefined ? parseInt(String(selectedAngleRaw), 10) : undefined;
+
   const phase = (args["phase"] ||
     inputFileData.phase ||
-    (externalVideoPath || packageArg ? "finalize" : undefined)) as
+    (selectedAngleIndex !== undefined
+      ? "select-angle"
+      : (externalVideoPath || packageArg ? "finalize" : undefined))) as
     | "prepare"
+    | "select-angle"
     | "finalize"
     | "full"
     | undefined;
 
   const modePreference = (args["mode"] ||
     inputFileData.mode ||
-    (externalVideoPath || phase === "prepare" || packageArg ? "flow_manual" : undefined)) as any;
+    (externalVideoPath || phase === "prepare" || phase === "select-angle" || packageArg ? "flow_manual" : undefined)) as any;
 
   if (!contentVersionId || !contentId || !accountId) {
     console.error(
@@ -189,7 +227,9 @@ export async function main() {
     externalVideoPath,
     preparedPackagePath,
     modePreference,
-    notifyTelegram
+    notifyTelegram,
+    jobId: jobIdArg || packageData.job_id || packageData.production_job_id,
+    selectedAngleIndex
   };
 
   try {

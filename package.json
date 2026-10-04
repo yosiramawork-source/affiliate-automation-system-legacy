@@ -19,6 +19,7 @@
     "typecheck": "tsc --noEmit --project tsconfig.json && tsc --noEmit --project cpe/tsconfig.json",
     "check": "npm run typecheck && npm run test",
     "cpe:prepare": "node --env-file-if-exists=.env --import tsx cpe/src/cli/run-pipeline.ts --phase=prepare",
+    "cpe:select-angle": "node --env-file-if-exists=.env --import tsx cpe/src/cli/run-pipeline.ts --phase=select-angle",
     "cpe:finalize": "node --env-file-if-exists=.env --import tsx cpe/src/cli/run-pipeline.ts --phase=finalize",
     "cpe:run": "node --env-file-if-exists=.env --import tsx cpe/src/cli/run-pipeline.ts"
   },
