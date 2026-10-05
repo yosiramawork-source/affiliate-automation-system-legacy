@@ -28,6 +28,21 @@ export class ClaimValidator {
     /\bresmi\s+dari\s+tangan\s+saya\b/i
   ];
 
+  private static readonly FORBIDDEN_POPULARITY_PATTERNS: RegExp[] = [
+    /\b(paling\s+laris|terlaris)\s+di\s+(indonesia|dunia|negeri|tiktok|shopee)\b/i,
+    /\bpilihan\s+nomor\s+satu\s+(di\s+indonesia|rakyat)\b/i
+  ];
+
+  private static readonly FORBIDDEN_COMPARISON_PATTERNS: RegExp[] = [
+    /\bpaling\s+(kuat|murah|kokoh)\s+di\s+(dunia|pasar|bumi)\b/i,
+    /\bterkuat\s+di\s+dunia\b/i
+  ];
+
+  private static readonly FORBIDDEN_STATISTICS_PATTERNS: RegExp[] = [
+    /\b(\d{2,3}%\s+orang\s+membuktikan)\b/i,
+    /\b(\d{2,3}%\s+pembeli\s+setuju)\b/i
+  ];
+
   /**
    * Validates a script candidate against the assembled ProductTruth.
    */
@@ -78,6 +93,53 @@ export class ClaimValidator {
           claim_type: "forbidden_claim",
           passed: false,
           reason: "Affiliate must not pose as product manufacturer"
+        });
+      }
+    }
+
+    // 4. Check unsourced popularity claims without verifiable sales signal
+    if (!truth.sales_signal) {
+      for (const pattern of ClaimValidator.FORBIDDEN_POPULARITY_PATTERNS) {
+        const match = text.match(pattern);
+        if (match) {
+          const claim = match[0];
+          forbiddenClaimsDetected.push(`Unsourced popularity claim detected: "${claim}"`);
+          evaluations.push({
+            claim_text: claim,
+            claim_type: "forbidden_claim",
+            passed: false,
+            reason: "Popularity or best-seller claim without verified sales signal"
+          });
+        }
+      }
+    }
+
+    // 5. Check ungrounded absolute comparisons
+    for (const pattern of ClaimValidator.FORBIDDEN_COMPARISON_PATTERNS) {
+      const match = text.match(pattern);
+      if (match) {
+        const claim = match[0];
+        forbiddenClaimsDetected.push(`Ungrounded comparison claim detected: "${claim}"`);
+        evaluations.push({
+          claim_text: claim,
+          claim_type: "forbidden_claim",
+          passed: false,
+          reason: "Absolute comparative claim without verified benchmark"
+        });
+      }
+    }
+
+    // 6. Check fabricated statistics
+    for (const pattern of ClaimValidator.FORBIDDEN_STATISTICS_PATTERNS) {
+      const match = text.match(pattern);
+      if (match) {
+        const claim = match[0];
+        forbiddenClaimsDetected.push(`Fabricated statistic detected: "${claim}"`);
+        evaluations.push({
+          claim_text: claim,
+          claim_type: "forbidden_claim",
+          passed: false,
+          reason: "Survey or percentage statistic without verified source"
         });
       }
     }
@@ -140,5 +202,35 @@ export class ClaimValidator {
       forbidden_claims_detected: forbiddenClaimsDetected,
       unsupported_facts_detected: unsupportedFactsDetected
     };
+  }
+
+  /**
+   * Validates a CreativeHypothesis against the assembled ProductTruth.
+   */
+  public validateHypothesis(
+    hypothesis: {
+      angle_name: string;
+      creative_idea: string;
+      why_compelling?: string;
+      recommended_cta?: string;
+    },
+    truth: ProductTruth
+  ): ClaimValidationResult {
+    const dummyScript: ScriptCandidate = {
+      candidate_id: "hypothesis-validation",
+      hook_line: hypothesis.angle_name,
+      script_text: `${hypothesis.creative_idea} ${hypothesis.why_compelling || ""}`,
+      cta_text: hypothesis.recommended_cta || "Cek link sekarang.",
+      estimated_duration_sec: 25,
+      disclosure_text: "#afiliasi",
+      quality_signals: {
+        hook_strength: 80,
+        information_density: 80,
+        disclosure_compliance: true,
+        no_false_claims: true
+      }
+    };
+
+    return this.validate(dummyScript, truth);
   }
 }
