@@ -348,6 +348,7 @@ export interface AssetGatherInput {
   image_urls: string[];
   raw_reference?: Record<string, unknown>;
   require_real_visuals?: boolean;
+  discovered_image_urls?: string[];
 }
 
 // Video Generation Types

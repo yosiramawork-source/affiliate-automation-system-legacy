@@ -42,6 +42,8 @@ import { CreativeSelectionDelivery } from "../flow/creative-selection-delivery.j
 import { FullPromptBuilder } from "../flow/full-prompt-builder.js";
 import { FlowVideoIngestion } from "../flow/flow-ingestion.js";
 import { IdempotencyStore, FileIdempotencyStore } from "./idempotency-store.js";
+import { ProductEnrichmentService } from "../research/product-enrichment-service.js";
+import type { EnrichedProductTruth } from "../types.js";
 
 export interface ProductionPipelineConfig {
   configPath?: string;
@@ -85,6 +87,9 @@ export interface RunPipelineInput {
   notifyTelegram?: boolean;
   jobId?: string;
   selectedAngleIndex?: number;
+  merchantUrl?: string;
+  enableEnrichment?: boolean;
+  enrichmentTimeoutMs?: number;
 }
 
 export class ProductionPipeline {
@@ -103,8 +108,10 @@ export class ProductionPipeline {
   private creativeDelivery: CreativeSelectionDelivery;
   private videoAdapter: VideoGenerationProvider;
   private idempotencyStore?: IdempotencyStore;
+  private fetchFn?: typeof fetch;
 
   constructor(config: ProductionPipelineConfig = {}) {
+    this.fetchFn = config.fetchFn;
     this.idempotencyStore = config.idempotencyStore;
     const configPath = config.configPath || path.resolve(process.cwd(), "cpe/config/providers.yaml");
     this.registry = ProviderRegistry.fromYamlFile(configPath);
@@ -230,14 +237,42 @@ export class ProductionPipeline {
       provider_registry: this.registry
     });
 
-    // 2. Script strategy and candidate generation
+    // 2. Product Research & Enrichment
+    let enrichedTruth: EnrichedProductTruth | undefined;
+    if (input.enableEnrichment !== false) {
+      try {
+        const enrichmentService = new ProductEnrichmentService({
+          fetchFn: this.fetchFn,
+          timeoutMs: input.enrichmentTimeoutMs ?? 20000
+        });
+        enrichedTruth = await enrichmentService.enrich({
+          productName: input.productName,
+          merchantUrl: input.merchantUrl,
+          existingSpecs: input.specs as Record<string, any>,
+          priceAmount: input.priceAmount,
+          rating: input.rating,
+          salesSignal: input.salesSignal,
+          sellerName: input.sellerName,
+          category: input.category
+        });
+      } catch (err) {
+        console.warn(`[Pipeline] Product enrichment skipped: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+
+    // 3. Script strategy and candidate generation
     const strategyInput = this.buildStrategyInput(input);
+    if (enrichedTruth) {
+      strategyInput.product_truth = enrichedTruth;
+      strategyInput.brief_description = enrichedTruth.raw_factual_summary;
+    }
     const strategyResult = await this.strategist.run(strategyInput);
 
-    // 3. Asset gathering with provenance
+    // 4. Asset gathering with provenance (including discovered assets)
     const assets: AssetEntry[] = await this.assetGatherer.gatherProductAssets({
       product_name: input.productName,
       image_urls: input.imageUrls || [],
+      discovered_image_urls: enrichedTruth?.discovered_asset_urls || [],
       require_real_visuals: input.requireRealVisuals
     });
 
@@ -546,6 +581,52 @@ export class ProductionPipeline {
       flow_package: flowPackage,
       creative_package: creativePackageResult
     };
+  }
+
+  /**
+   * Waits for an angle selection callback from Telegram long-polling,
+   * then automatically executes runAngleSelected and delivers the creative package.
+   */
+  async waitForAngleSelection(
+    jobId: string,
+    options?: { timeoutMs?: number }
+  ): Promise<PipelineExecutionResult | null> {
+    const callback = await this.creativeDelivery.listenForAngleCallback({
+      jobId,
+      timeoutMs: options?.timeoutMs ?? 120000
+    });
+    if (!callback) {
+      return null;
+    }
+    return this.runAngleSelected({
+      jobId: callback.job_id,
+      selectedAngleIndex: callback.angle_index,
+      notifyTelegram: true
+    });
+  }
+
+  /**
+   * Continuously listens for incoming Telegram callbacks and processes angle selection.
+   */
+  async listenAndProcessCallbacks(options?: { timeoutMs?: number }): Promise<void> {
+    const timeoutMs = options?.timeoutMs ?? 3600000;
+    const startTime = Date.now();
+    while (Date.now() - startTime < timeoutMs) {
+      const callback = await this.creativeDelivery.listenForAngleCallback({
+        timeoutMs: 30000
+      });
+      if (callback) {
+        try {
+          await this.runAngleSelected({
+            jobId: callback.job_id,
+            selectedAngleIndex: callback.angle_index,
+            notifyTelegram: true
+          });
+        } catch (err) {
+          console.warn(`[CPE] Error processing callback: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+    }
   }
 
   /**

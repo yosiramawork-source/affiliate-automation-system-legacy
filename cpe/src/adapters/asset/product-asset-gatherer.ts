@@ -78,7 +78,14 @@ export class ProductAssetGatherer implements AssetProvider {
     }
 
     const assets: AssetEntry[] = [];
-    const imageUrls = Array.isArray(input.image_urls) ? input.image_urls : [];
+    const inputUrls = Array.isArray(input.image_urls) ? input.image_urls : [];
+    const discoveredUrls = Array.isArray(input.discovered_image_urls) ? input.discovered_image_urls : [];
+    const imageUrls = [...inputUrls];
+    for (const du of discoveredUrls) {
+      if (!imageUrls.includes(du)) {
+        imageUrls.push(du);
+      }
+    }
 
     for (let i = 0; i < imageUrls.length; i++) {
       const url = imageUrls[i];

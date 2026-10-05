@@ -187,6 +187,23 @@ export async function main() {
   const selectedAngleIndex =
     selectedAngleRaw !== undefined ? parseInt(String(selectedAngleRaw), 10) : undefined;
 
+  const merchantUrl =
+    args["merchant-url"] ||
+    args["url"] ||
+    inputFileData.merchant_url ||
+    inputFileData.merchantUrl;
+
+  const enableEnrichment =
+    args["enrich"] !== undefined
+      ? args["enrich"] !== "false"
+      : inputFileData.enrich !== undefined
+        ? inputFileData.enrich !== false
+        : true;
+
+  const enrichmentTimeoutMs = args["enrichment-timeout"]
+    ? parseInt(args["enrichment-timeout"], 10)
+    : undefined;
+
   const phase = (args["phase"] ||
     inputFileData.phase ||
     (selectedAngleIndex !== undefined
@@ -196,11 +213,19 @@ export async function main() {
     | "select-angle"
     | "finalize"
     | "full"
+    | "listen"
     | undefined;
 
   const modePreference = (args["mode"] ||
     inputFileData.mode ||
     (externalVideoPath || phase === "prepare" || phase === "select-angle" || packageArg ? "flow_manual" : undefined)) as any;
+
+  if (phase === "listen") {
+    const pipeline = new ProductionPipeline();
+    console.log("[CPE][Telegram] Memulai listener Telegram callback query untuk angle selection...");
+    await pipeline.listenAndProcessCallbacks({ timeoutMs: 3600000 });
+    return;
+  }
 
   if (!contentVersionId || !contentId || !accountId) {
     console.error(
@@ -229,11 +254,29 @@ export async function main() {
     modePreference,
     notifyTelegram,
     jobId: jobIdArg || packageData.job_id || packageData.production_job_id,
-    selectedAngleIndex
+    selectedAngleIndex,
+    merchantUrl,
+    enableEnrichment,
+    enrichmentTimeoutMs
   };
 
   try {
-    const result = await pipeline.run(input);
+    let result = await pipeline.run(input);
+
+    if (phase === "prepare" && args["wait"] === "true" && result.angle_picker?.delivered) {
+      console.log(`[CPE][Telegram] 10 Creative Angles terkirim ke Telegram.`);
+      console.log(`[CPE][Telegram] Menunggu Anda menekan salah satu inline button di Telegram...`);
+      const selectedResult = await pipeline.waitForAngleSelection(result.identity.production_job_id, {
+        timeoutMs: 120000
+      });
+      if (selectedResult) {
+        result = selectedResult;
+      } else {
+        console.log(
+          `[CPE][Telegram] Waktu tunggu habis. Anda dapat memilih via: npm run cpe:select-angle -- --job-id=${result.identity.production_job_id} --angle=N`
+        );
+      }
+    }
 
     let engineSubmissionResult: any = null;
     if (submitToEngine && result.manifest) {

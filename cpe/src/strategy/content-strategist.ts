@@ -2,12 +2,15 @@ import type {
   StrategyInput,
   ContentStrategy,
   ScriptCandidate,
-  ChampionScript
+  ChampionScript,
+  EnrichedProductTruth
 } from "../types.js";
 import type { ScriptProvider } from "../adapters/script/script-provider.js";
 import { ProductTruthAssembler } from "../truth/product-truth-assembler.js";
 import { ClaimValidator } from "../truth/claim-validator.js";
 import { MultiAngleEngine } from "../creative/multi-angle-engine.js";
+import { FactDerivationEngine } from "../creative/fact-derivation-engine.js";
+import { CreativeHypothesisGenerator } from "../creative/creative-hypothesis-generator.js";
 
 export interface StrategistResult {
   strategy: ContentStrategy;
@@ -61,7 +64,25 @@ export class ContentStrategist {
 
     // 2. Generate raw candidates across creative angles
     const countToGenerate = (input as any).candidateCount ?? this.candidateCount;
-    const rawCandidates = await this.scriptProvider.generateCandidates(strategy, input, countToGenerate);
+    let rawCandidates: ScriptCandidate[];
+
+    const enrichedTruth =
+      productTruth.enrichment ||
+      ((productTruth as any).enriched_attributes ? (productTruth as EnrichedProductTruth) : undefined);
+
+    if (enrichedTruth) {
+      const derivationEngine = new FactDerivationEngine();
+      const derivations = derivationEngine.derive(enrichedTruth);
+      enrichedTruth.fact_derivations = derivations;
+
+      const hypothesisGenerator = new CreativeHypothesisGenerator({
+        targetOutputCount: 10
+      });
+      const topHypotheses = hypothesisGenerator.generate(enrichedTruth, derivations);
+      rawCandidates = topHypotheses.map((h, idx) => hypothesisGenerator.toScriptCandidate(h, idx));
+    } else {
+      rawCandidates = await this.scriptProvider.generateCandidates(strategy, input, countToGenerate);
+    }
 
     // 3. Process candidates through MultiAngleEngine (validation, deduplication, ranking)
     const multiAngleResult = this.multiAngleEngine.processCandidates(
