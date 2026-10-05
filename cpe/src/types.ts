@@ -119,6 +119,91 @@ export interface ProductTruth {
   permissible_angles: string[];
   forbidden_claim_rules: string[];
   raw_factual_summary: string;
+  enrichment?: EnrichedProductTruth;
+}
+
+// Product Research & Enrichment Types
+export type SourceTier = 1 | 2 | 3 | 4 | 5 | 6;
+export type FactClassification = "known" | "likely" | "unknown" | "conflicted";
+
+export interface SourceEvidence {
+  source_id: string;
+  tier: SourceTier;
+  source_name: string;
+  source_url: string;
+  source_domain: string;
+  retrieved_at: string;
+  extraction_method?: "web_extract" | "manual" | "api" | "catalog";
+  raw_content_snippet?: string;
+}
+
+export interface EnrichedFact {
+  attribute_name: string;
+  value: string | number | boolean;
+  classification: FactClassification;
+  confidence: number;
+  sources: SourceEvidence[];
+  conflict_note?: string;
+}
+
+export interface SpecConflict {
+  attribute_name: string;
+  conflicting_values: Array<{
+    source_name: string;
+    tier?: SourceTier;
+    value: string | number | boolean;
+  }>;
+  is_material: boolean;
+  resolution_note?: string;
+}
+
+export interface FactDerivation {
+  fact: string;
+  benefit: string;
+  customer_problem: string;
+  persuasive_story: string;
+  classification: FactClassification;
+  evidence_source_ids?: string[];
+}
+
+export interface CreativeScore {
+  audience_relevance: number;
+  hook_strength: number;
+  visualizability: number;
+  originality: number;
+  product_fit: number;
+  cta_potential: number;
+  production_feasibility: number;
+  claim_safety: number;
+  composite_score: number;
+}
+
+export interface CreativeHypothesis extends CreativeAngleDetails {
+  hypothesis_id: string;
+  taxonomy_category: string;
+  grounding_facts: string[];
+  production_feasibility?: "high" | "medium" | "low";
+  score_breakdown?: CreativeScore;
+}
+
+export interface EnrichedProductTruth extends ProductTruth {
+  identified_variant?: {
+    model_name: string;
+    sku_or_mpn?: string;
+    color_or_finish?: string;
+    included_accessories?: string[];
+  };
+  enrichment_sources: SourceEvidence[];
+  enriched_attributes: EnrichedFact[];
+  attribute_conflicts: SpecConflict[];
+  discovered_asset_urls: string[];
+  fact_derivations: FactDerivation[];
+  enrichment_metadata?: {
+    enriched_at: string;
+    sources_checked: number;
+    duration_ms: number;
+    enrichment_mode: "live" | "cached" | "fallback";
+  };
 }
 
 export type ClaimType = "verified_factual" | "permissible_subjective" | "forbidden_claim";
@@ -174,6 +259,16 @@ export interface ContentStrategy {
   constraint_notes: string[];
 }
 
+export interface CreativeAngleDetails {
+  angle_name: string;
+  target_audience: string;
+  core_problem: string;
+  creative_idea: string;
+  why_compelling: string;
+  product_presentation: string;
+  recommended_cta: string;
+}
+
 export interface ScriptCandidate {
   candidate_id: string;
   script_text: string;
@@ -181,6 +276,7 @@ export interface ScriptCandidate {
   cta_text: string;
   estimated_duration_sec: number;
   disclosure_text: string;
+  creative_details?: CreativeAngleDetails;
   quality_signals: {
     hook_strength: number;
     information_density: number;
