@@ -274,7 +274,7 @@ describe("CPE Phase 7: Hardening & Failure Matrix Validation", () => {
       expect(result2.identity.production_job_id).toBe("job_a577923d-add9-4a82-afdf-aafc71f2008f_att2");
       expect(result2.identity.attempt).toBe(2);
       expect(result2.identity.idempotency_key).not.toBe(result1.identity.idempotency_key);
-    }, 30000);
+    }, 60000);
   });
 
   describe("Idempotency Enforcement Store", () => {

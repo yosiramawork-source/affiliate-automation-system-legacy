@@ -20,6 +20,7 @@
     "check": "npm run typecheck && npm run test",
     "cpe:prepare": "node --env-file-if-exists=.env --import tsx cpe/src/cli/run-pipeline.ts --phase=prepare",
     "cpe:select-angle": "node --env-file-if-exists=.env --import tsx cpe/src/cli/run-pipeline.ts --phase=select-angle",
+    "cpe:listen": "node --env-file-if-exists=.env --import tsx cpe/src/cli/run-pipeline.ts --phase=listen",
     "cpe:finalize": "node --env-file-if-exists=.env --import tsx cpe/src/cli/run-pipeline.ts --phase=finalize",
     "cpe:run": "node --env-file-if-exists=.env --import tsx cpe/src/cli/run-pipeline.ts"
   },
