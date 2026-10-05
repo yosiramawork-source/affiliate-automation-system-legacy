@@ -151,15 +151,39 @@ export class CreativeSelectionDelivery {
 
     candidates.forEach((cand, idx) => {
       const meta = CreativeSelectionDelivery.getAngleMeta(cand.quality_signals.angle_category);
-      lines.push(
-        `${idx + 1}. ${meta.emoji} <b>${this.escapeHtml(meta.name)}</b>`,
-        `   <i>${this.escapeHtml(meta.summary)}</i>`,
-        ``
-      );
+      if (cand.creative_details) {
+        const d = cand.creative_details;
+        const rawTitle = d.angle_name.split("(")[0].trim();
+        const angleTitle = rawTitle.toLowerCase().includes(meta.name.toLowerCase())
+          ? rawTitle
+          : `${rawTitle} (${meta.name})`;
+        const shortIdea = d.creative_idea.length > 180 ? d.creative_idea.slice(0, 175) + "..." : d.creative_idea;
+        const shortWhy = d.why_compelling.length > 140 ? d.why_compelling.slice(0, 135) + "..." : d.why_compelling;
+
+        lines.push(
+          `${idx + 1}. ${meta.emoji} <b>${this.escapeHtml(angleTitle)}</b>`,
+          `💡 <i>Ide: ${this.escapeHtml(shortIdea)}</i>`,
+          `⚡ <i>Strategi: ${this.escapeHtml(shortWhy)}</i>`,
+          ``
+        );
+      } else {
+        lines.push(
+          `${idx + 1}. ${meta.emoji} <b>${this.escapeHtml(meta.name)}</b>`,
+          `<i>${this.escapeHtml(meta.summary)}</i>`,
+          ``
+        );
+      }
     });
 
     lines.push(`<i>Pilih salah satu tombol di bawah untuk menghasilkan video prompt:</i>`);
-    return lines.join("\n");
+    const fullText = lines.join("\n");
+
+    // Telegram hard cap is 4096 chars - guarantee safety margin
+    if (fullText.length > 4000) {
+      return fullText.slice(0, 3950) + "\n...\n<i>Pilih angle di bawah:</i>";
+    }
+
+    return fullText;
   }
 
   /**
@@ -174,8 +198,13 @@ export class CreativeSelectionDelivery {
 
     candidates.forEach((cand, idx) => {
       const meta = CreativeSelectionDelivery.getAngleMeta(cand.quality_signals.angle_category);
+      let label = meta.shortLabel;
+      if (cand.creative_details?.angle_name) {
+        const cleaned = cand.creative_details.angle_name.split("(")[0].trim();
+        label = cleaned.length > 18 ? cleaned.slice(0, 16) + ".." : cleaned;
+      }
       const button = {
-        text: `${idx + 1}. ${meta.shortLabel}`,
+        text: `${idx + 1}. ${label}`,
         callback_data: `cpe:angle:${jobId}:${idx}`
       };
       currentRow.push(button);
@@ -190,6 +219,106 @@ export class CreativeSelectionDelivery {
     }
 
     return keyboard;
+  }
+
+  /**
+   * Answers a Telegram callback query to stop the loading spinner on user's device.
+   */
+  public async answerCallbackQuery(callbackQueryId: string, text?: string): Promise<boolean> {
+    if (!this.botToken) return false;
+    try {
+      const payload: Record<string, unknown> = {
+        callback_query_id: callbackQueryId
+      };
+      if (text) {
+        payload.text = text;
+        payload.show_alert = false;
+      }
+      const res = await this.fetchFn(
+        `https://api.telegram.org/bot${this.botToken}/answerCallbackQuery`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        }
+      );
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Listens for an incoming angle selection callback from Telegram via long polling.
+   */
+  public async listenForAngleCallback(options: {
+    jobId?: string;
+    timeoutMs?: number;
+  } = {}): Promise<{
+    job_id: string;
+    angle_index: number;
+    callback_query_id: string;
+    user_id?: string;
+  } | null> {
+    if (!this.botToken) {
+      throw new Error("Cannot listen for callbacks: TELEGRAM_BOT_TOKEN is not configured");
+    }
+
+    const timeoutMs = options.timeoutMs ?? 120000;
+    const startTime = Date.now();
+    let offset: number | undefined = undefined;
+
+    while (Date.now() - startTime < timeoutMs) {
+      try {
+        const queryParams = new URLSearchParams({
+          limit: "10",
+          timeout: "5",
+          allowed_updates: JSON.stringify(["callback_query"])
+        });
+        if (offset !== undefined) {
+          queryParams.set("offset", String(offset));
+        }
+
+        const url = `https://api.telegram.org/bot${this.botToken}/getUpdates?${queryParams.toString()}`;
+        const res = await this.fetchFn(url);
+        if (!res.ok) {
+          await new Promise((r) => setTimeout(r, 1000));
+          continue;
+        }
+
+        const data = (await res.json()) as any;
+        if (!data.ok || !Array.isArray(data.result)) {
+          await new Promise((r) => setTimeout(r, 1000));
+          continue;
+        }
+
+        for (const update of data.result) {
+          offset = update.update_id + 1;
+          const callback = update.callback_query;
+          if (callback && typeof callback.data === "string") {
+            const parsed = this.handleAngleCallback(callback.data);
+            if (parsed.valid) {
+              if (!options.jobId || parsed.job_id === options.jobId) {
+                await this.answerCallbackQuery(
+                  callback.id,
+                  "Angle dipilih! Mengirim creative package..."
+                );
+                return {
+                  job_id: parsed.job_id,
+                  angle_index: parsed.angle_index,
+                  callback_query_id: callback.id,
+                  user_id: callback.from?.id ? String(callback.from.id) : undefined
+                };
+              }
+            }
+          }
+        }
+      } catch (err) {
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+    }
+
+    return null;
   }
 
   /**
@@ -274,6 +403,12 @@ export class CreativeSelectionDelivery {
         ? `${realAssetCount} foto produk nyata terlampir di atas`
         : `Tidak tersedia (Panduan visual mengikuti prompt)`;
 
+    let escapedPrompt = this.escapeHtml(fullPrompt);
+    // Enforce Telegram 4096 character limit safety margin
+    if (escapedPrompt.length > 3400) {
+      escapedPrompt = escapedPrompt.slice(0, 3350) + "...\n(Lihat prompt.txt di paket produksi untuk detail scene plan lengkap)";
+    }
+
     const lines: string[] = [
       `🎬 <b>${this.escapeHtml(productName)} — Creative Package</b>`,
       `<b>Angle:</b> ${meta.emoji} ${this.escapeHtml(meta.name)}`,
@@ -281,7 +416,7 @@ export class CreativeSelectionDelivery {
       `━━━━━━━━━━━━━━━━━━━━━━━━━━━━`,
       `<b>Google Flow Prompt (Salin seluruh teks di bawah):</b>`,
       ``,
-      `<code>${this.escapeHtml(fullPrompt)}</code>`,
+      `<code>${escapedPrompt}</code>`,
       `━━━━━━━━━━━━━━━━━━━━━━━━━━━━`,
       ``,
       `📋 <b>Job:</b> <code>${this.escapeHtml(jobId)}</code>`,
