@@ -1,6 +1,6 @@
 import { buildApp } from "./app.js";
 import { createApplicationCommands } from "./application/application-commands.js";
-import { loadApplicationConfig } from "./config/runtime.js";
+import { loadApplicationConfig, loadTikTokConfig } from "./config/runtime.js";
 import { createPostgresDatabase } from "./infrastructure/database/postgres-database.js";
 import { registerApplicationCommandRoutes } from "./interfaces/http/application-command-routes.js";
 import { registerContentPackageCommandRoutes } from "./interfaces/http/content-package-command-routes.js";
@@ -11,6 +11,12 @@ import { registerLearningCommandRoutes } from "./interfaces/http/learning-comman
 import { registerPublishingCommandRoutes } from "./interfaces/http/publishing-command-routes.js";
 import { registerResearchCommandRoutes } from "./interfaces/http/research-command-routes.js";
 import { registerSelectionCommandRoutes } from "./interfaces/http/selection-command-routes.js";
+import { registerTikTokAuthRoutes } from "./interfaces/http/tiktok-auth-routes.js";
+import { OAuthStateStore } from "./infrastructure/security/oauth-state-store.js";
+import { TokenVault } from "./infrastructure/security/token-vault.js";
+import { TikTokOAuthService } from "./infrastructure/tiktok/tiktok-oauth-service.js";
+import { TikTokContentPostingService } from "./infrastructure/tiktok/tiktok-content-posting-service.js";
+import { TikTokDraftUploadHandler } from "./application/workflow/tiktok-draft-upload-handler.js";
 import { safeErrorMetadata } from "./observability/safe-error.js";
 import { createApplicationLifecycle } from "./runtime/application-lifecycle.js";
 
@@ -28,6 +34,27 @@ async function main(): Promise<void> {
   registerPublishingCommandRoutes(app, commands, config.access);
   registerResearchCommandRoutes(app, commands, config.access);
   registerSelectionCommandRoutes(app, commands, config.access);
+  const tiktokConfig = loadTikTokConfig();
+  if (tiktokConfig) {
+    const oauthService = new TikTokOAuthService(tiktokConfig);
+    const stateStore = new OAuthStateStore();
+    const vault = new TokenVault();
+    const postingService = new TikTokContentPostingService(tiktokConfig.apiBaseUrl);
+    const uploadHandler = new TikTokDraftUploadHandler(
+      database.commands,
+      vault,
+      oauthService,
+      postingService
+    );
+    registerTikTokAuthRoutes(app, {
+      access: config.access,
+      database: database.commands,
+      oauthService,
+      stateStore,
+      uploadHandler,
+      vault
+    });
+  }
   const lifecycle = createApplicationLifecycle(app, database, config.runtime);
   let shutdownInProgress = false;
 

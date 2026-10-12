@@ -13,4 +13,5 @@ yarn-error.log*
 artifacts/
 cpe/dist/
 cpe/output/
+storage/
 

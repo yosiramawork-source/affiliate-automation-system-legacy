@@ -30,6 +30,14 @@ export interface WorkItemConfig {
   retryMaxDelaySeconds: number;
 }
 
+export interface TikTokConfig {
+  apiBaseUrl?: string;
+  authBaseUrl?: string;
+  clientKey: string;
+  clientSecret: string;
+  redirectUri: string;
+}
+
 export interface ApplicationConfig {
   access: AccessConfig;
   database: DatabaseConfig;
@@ -214,5 +222,23 @@ export function loadApplicationConfig(env: NodeJS.ProcessEnv = process.env): App
     runtime,
     database: loadDatabaseConfig(env, runtime.environment),
     workItems: loadWorkItemConfig(env)
+  };
+}
+
+export function loadTikTokConfig(env: NodeJS.ProcessEnv = process.env): TikTokConfig | undefined {
+  const clientKey = env.TIKTOK_CLIENT_KEY;
+  const clientSecret = env.TIKTOK_CLIENT_SECRET;
+  const redirectUri = env.TIKTOK_REDIRECT_URI ?? "https://resent-mahogany-colony.ngrok-free.dev/v1/auth/tiktok/callback";
+
+  if (!clientKey || !clientSecret) {
+    return undefined;
+  }
+
+  return {
+    apiBaseUrl: env.TIKTOK_API_BASE_URL ?? "https://open.tiktokapis.com",
+    authBaseUrl: env.TIKTOK_AUTH_BASE_URL ?? "https://www.tiktok.com/v2/auth/authorize/",
+    clientKey,
+    clientSecret,
+    redirectUri
   };
 }

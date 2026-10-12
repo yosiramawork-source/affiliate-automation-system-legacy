@@ -7,14 +7,14 @@ import { ensureActiveAccount, ensureScopedOwnership } from "../ownership/account
 import { createDurableWorkItem } from "./durable-work-item.js";
 import { createWorkflowHandoff } from "../workflow/workflow-handoff.js";
 
-const publicationTransitions: Record<string, readonly string[]> = {
+export const publicationTransitions: Record<string, readonly string[]> = {
   planned: ["ready_to_publish"],
   ready_to_publish: ["awaiting_human_action", "publishing"],
   awaiting_human_action: ["ready_to_publish"],
-  publishing: ["published", "failed_retryable", "failed_terminal", "outcome_unknown"],
+  publishing: ["published", "awaiting_human_action", "failed_retryable", "failed_terminal", "outcome_unknown"],
   failed_retryable: ["ready_to_publish"],
   published: ["tracking", "removed_or_unavailable"],
-  outcome_unknown: ["published", "failed_terminal", "removed_or_unavailable"],
+  outcome_unknown: ["published", "awaiting_human_action", "failed_terminal", "removed_or_unavailable"],
   tracking: [],
   failed_terminal: [],
   removed_or_unavailable: []
